@@ -62,6 +62,7 @@ class LumaEdgeMenuBar(rumps.App):
         self.status_item = rumps.MenuItem("Connecting…")
         self.status_item.set_callback(None)
         self.sync_item = rumps.MenuItem("Screen Sync", callback=lambda _: self._set_mode("ambilight"))
+        self.audio_item = rumps.MenuItem("Sound Sync", callback=lambda _: self._set_mode("audio"))
         self.solid_item = rumps.MenuItem("Solid Color", callback=lambda _: self._set_mode("solid"))
         self.breath_item = rumps.MenuItem("Breathing", callback=lambda _: self._set_mode("breathing"))
         self.rainbow_item = rumps.MenuItem("Rainbow Flow", callback=lambda _: self._set_mode("rainbow"))
@@ -76,6 +77,7 @@ class LumaEdgeMenuBar(rumps.App):
             self.open_item,
             rumps.separator,
             self.sync_item,
+            self.audio_item,
             self.solid_item,
             self.breath_item,
             self.rainbow_item,
@@ -138,6 +140,7 @@ class LumaEdgeMenuBar(rumps.App):
 
         for item, key in (
             (self.sync_item, "ambilight"),
+            (self.audio_item, "audio"),
             (self.solid_item, "solid"),
             (self.breath_item, "breathing"),
             (self.rainbow_item, "rainbow"),

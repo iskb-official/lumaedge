@@ -146,8 +146,9 @@
     }
     .preset-chip:hover { background: rgba(99, 102, 241, 0.22); }
 
-    .mode-tabs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-bottom: 16px; }
-    .mode-btn { padding: 9px 6px; font-size: 12.5px; text-align: center; border-radius: 10px; background: var(--surface-2); }
+    .mode-tabs { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-bottom: 16px; }
+    @media (max-width: 600px) { .mode-tabs { grid-template-columns: repeat(3, 1fr); } }
+    .mode-btn { padding: 9px 4px; font-size: 12px; text-align: center; border-radius: 10px; background: var(--surface-2); }
     .mode-btn.active { background: linear-gradient(135deg, var(--accent-2), var(--accent)); border-color: transparent; color: #fff; font-weight: 600; }
 
     .field { margin-bottom: 13px; }
@@ -238,7 +239,11 @@
 
     <div class="error-banner" id="errorBanner">
       <span id="errorText"></span>
-      <button id="openPermBannerBtn" type="button" class="primary hidden">Open Screen Recording Settings</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button id="reqPermBannerBtn" type="button" class="primary hidden">Request Permission</button>
+        <button id="openPermBannerBtn" type="button" class="hidden">Open Settings</button>
+        <button id="retryBannerBtn" type="button" class="hidden">Retry Sync</button>
+      </div>
     </div>
 
     <section class="telemetry-grid">
@@ -354,6 +359,7 @@
           </div>
           <div class="mode-tabs" id="modeTabs">
             <button type="button" class="mode-btn" data-mode="ambilight">Screen Sync</button>
+            <button type="button" class="mode-btn" data-mode="audio">Sound Sync</button>
             <button type="button" class="mode-btn" data-mode="solid">Solid</button>
             <button type="button" class="mode-btn" data-mode="breathing">Breathing</button>
             <button type="button" class="mode-btn" data-mode="rainbow">Rainbow</button>
@@ -404,6 +410,34 @@
                 <input id="letterboxToggle" type="checkbox" />
                 <span class="slider"></span>
               </label>
+            </div>
+          </div>
+
+          <div id="audioPanel" class="hidden">
+            <div class="two-col">
+              <div class="field">
+                <div class="field-row"><label for="audioStyleSelect">Sound Sync Style</label></div>
+                <select id="audioStyleSelect">
+                  <option value="spectrum">Spectrum Perimeter</option>
+                  <option value="pulse">Beat Pulse</option>
+                  <option value="wave">Energy Wave</option>
+                </select>
+              </div>
+              <div class="field">
+                <div class="field-row"><label for="audioSensRange">Sensitivity</label><span class="field-val" id="audioSensVal">1.2×</span></div>
+                <input id="audioSensRange" type="range" min="0.3" max="3.0" step="0.1" />
+              </div>
+            </div>
+            <div class="field" style="background:var(--surface-2);padding:10px 12px;border-radius:10px;border:1px solid var(--border);">
+              <div class="field-row" style="margin-bottom:8px;">
+                <span style="font-size:12px;color:var(--muted)">System Audio Spectrum (ScreenCaptureKit)</span>
+                <span class="field-val" id="audioLevelText">0%</span>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;font-size:11px;color:var(--muted);">
+                <div>Bass <div class="meter-track" style="margin-top:4px;"><div class="meter-fill" id="bassBar" style="background:#f43f5e;"></div></div></div>
+                <div>Mid <div class="meter-track" style="margin-top:4px;"><div class="meter-fill" id="midBar" style="background:#10b981;"></div></div></div>
+                <div>High <div class="meter-track" style="margin-top:4px;"><div class="meter-fill" id="trebleBar" style="background:#38bdf8;"></div></div></div>
+              </div>
             </div>
           </div>
 
@@ -728,9 +762,20 @@
       });
 
       el("ambilightPanel").classList.toggle("hidden", cfg.mode !== "ambilight");
+      el("audioPanel").classList.toggle("hidden", cfg.mode !== "audio");
       el("colorPanel").classList.toggle("hidden", cfg.mode !== "solid" && cfg.mode !== "breathing");
       el("breathingPanel").classList.toggle("hidden", cfg.mode !== "breathing");
       el("rainbowPanel").classList.toggle("hidden", cfg.mode !== "rainbow");
+
+      if (document.activeElement !== el("audioStyleSelect")) el("audioStyleSelect").value = cfg.audio_style || "spectrum";
+      if (document.activeElement !== el("audioSensRange")) el("audioSensRange").value = cfg.audio_sensitivity || 1.2;
+      el("audioSensVal").textContent = `${Number(cfg.audio_sensitivity || 1.2).toFixed(1)}×`;
+
+      const au = status.audio || { bass: 0, mid: 0, treble: 0, level: 0 };
+      el("audioLevelText").textContent = `${Math.round((au.level || 0) * 100)}%`;
+      el("bassBar").style.width = `${Math.min(100, Math.round((au.bass || 0) * 100))}%`;
+      el("midBar").style.width = `${Math.min(100, Math.round((au.mid || 0) * 100))}%`;
+      el("trebleBar").style.width = `${Math.min(100, Math.round((au.treble || 0) * 100))}%`;
 
       const isCustomEdge = cfg.edge_mode === "custom";
       el("autoLedsField").classList.toggle("hidden", isCustomEdge);
@@ -799,7 +844,9 @@
         dot.className = "dot err";
         text.textContent = "Attention needed";
         el("errorText").textContent = status.error;
+        el("reqPermBannerBtn").classList.toggle("hidden", !status.permission_issue);
         el("openPermBannerBtn").classList.toggle("hidden", !status.permission_issue);
+        el("retryBannerBtn").classList.toggle("hidden", !status.permission_issue);
         banner.classList.add("visible");
       } else {
         banner.classList.remove("visible");
@@ -907,6 +954,16 @@
       });
       el("openScreenRecBtn").addEventListener("click", () => postJson("/api/open-screen-recording", {}));
       el("openPermBannerBtn").addEventListener("click", () => postJson("/api/open-screen-recording", {}));
+      el("reqPermBannerBtn").addEventListener("click", () => postJson("/api/request-screen-recording", {}));
+      el("retryBannerBtn").addEventListener("click", async () => {
+        const res = await postJson("/api/restart", {});
+        if (res.status) applyStatus(res.status);
+      });
+      el("audioStyleSelect").addEventListener("change", (e) => pushConfig({ audio_style: e.target.value }));
+      el("audioSensRange").addEventListener("input", (e) => {
+        el("audioSensVal").textContent = `${Number(e.target.value).toFixed(1)}×`;
+        pushDebounced({ audio_sensitivity: Number(e.target.value) });
+      });
 
       el("aboutBtn").addEventListener("click", () => el("aboutModal").classList.add("open"));
       el("closeAboutBtn").addEventListener("click", () => el("aboutModal").classList.remove("open"));

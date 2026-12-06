@@ -10,7 +10,8 @@ LumaEdge is a lightweight, native macOS desktop app (`NSWindow` + `WKWebView` + 
 
 ## Features
 
-- **Screen Sync & Color Engine:** Real-time edge sampling (5–60 FPS) with configurable **Gamma**, **Saturation Boost**, **Black-Crush Cutoff**, exponential smoothing, and **Auto Letterbox Crop** for 21:9 widescreen movies.
+- **Screen Sync & Color Engine:** Real-time edge sampling (5–60 FPS) powered by native macOS **ScreenCaptureKit** (with `mss` fallback), configurable **Gamma**, **Saturation Boost**, **Black-Crush Cutoff**, exponential smoothing, and **Auto Letterbox Crop** for 21:9 widescreen movies.
+- **System Sound Sync:** Native macOS system-audio reactive lighting via **ScreenCaptureKit** (no virtual audio driver required) with FFT Bass/Mid/Treble meters and **Spectrum Perimeter**, **Beat Pulse**, and **Energy Wave** styles.
 - **Flexible Strip Geometry:** Auto aspect-ratio split or **Custom Per-Edge Counts** (including 3-sided monitor setups with `Bottom = 0`), configurable start corner (`bottom-left`, `bottom-right`, `top-left`, `top-right`), `CW`/`CCW` direction, corner offset, L/R mirror, and a 1-click **`Test LED #0`** calibration flash.
 - **macOS Power & Integration:**
   - **Auto-Off on Display Sleep / Screen Lock** with automatic resume on wake.

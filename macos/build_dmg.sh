@@ -9,6 +9,7 @@ STAGE_DIR="$PROJECT_DIR/build/dmg_stage"
 ARCH="$(uname -m)"
 DMG_NAME="LumaEdge-1.0.0-${ARCH}.dmg"
 DMG_PATH="$DIST_DIR/$DMG_NAME"
+SIGN_ID="${CODESIGN_IDENTITY:--}"
 
 echo "=== Building standalone LumaEdge.app + $DMG_NAME ==="
 
@@ -39,6 +40,8 @@ mkdir -p "$PYINSTALLER_CONFIG_DIR"
   --add-data "$PROJECT_DIR/src/lumaedge/webapp_ui.html:lumaedge" \
   --add-data "$PROJECT_DIR/src/lumaedge/icon.png:lumaedge" \
   --hidden-import "WebKit" \
+  --hidden-import "ScreenCaptureKit" \
+  --hidden-import "CoreMedia" \
   --hidden-import "rumps" \
   --hidden-import "objc" \
   --hidden-import "AppKit" \
@@ -55,9 +58,12 @@ PLIST="$APP_BUNDLE/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :LSUIElement false" "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :LSUIElement bool false" "$PLIST"
 /usr/libexec/PlistBuddy -c "Set :NSHighResolutionCapable true" "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :NSHighResolutionCapable bool true" "$PLIST"
 /usr/libexec/PlistBuddy -c "Set :NSScreenCaptureUsageDescription LumaEdge captures screen edges to sync your ARGB LED strip." "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :NSScreenCaptureUsageDescription string LumaEdge captures screen edges to sync your ARGB LED strip." "$PLIST"
+/usr/libexec/PlistBuddy -c "Set :NSAudioCaptureUsageDescription LumaEdge captures system audio to drive sound-reactive LED effects." "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :NSAudioCaptureUsageDescription string LumaEdge captures system audio to drive sound-reactive LED effects." "$PLIST"
 
-# Ad-hoc code sign cleanly so macOS keeps TCC Screen Recording permissions intact
-codesign --force --deep --sign - "$APP_BUNDLE"
+# Sign inside-out (nested binaries/libraries first, then main executable, then bundle)
+find "$APP_BUNDLE/Contents" -type f \( -name "*.dylib" -o -name "*.so" \) -exec codesign --force --sign "$SIGN_ID" {} +
+codesign --force --sign "$SIGN_ID" "$APP_BUNDLE/Contents/MacOS/LumaEdge"
+codesign --force --sign "$SIGN_ID" "$APP_BUNDLE"
 
 mkdir -p "$STAGE_DIR"
 cp -R "$APP_BUNDLE" "$STAGE_DIR/LumaEdge.app"

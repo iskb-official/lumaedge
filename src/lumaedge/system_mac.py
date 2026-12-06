@@ -32,6 +32,8 @@ def _load_mac_frameworks() -> tuple[ctypes.CDLL | None, ctypes.CDLL | None]:
         cg.CGDisplayIsAsleep.argtypes = [ctypes.c_uint32]
         cg.CGDisplayIsAsleep.restype = ctypes.c_bool
         cg.CGSessionCopyCurrentDictionary.restype = ctypes.c_void_p
+        cg.CGPreflightScreenCaptureAccess.restype = ctypes.c_bool
+        cg.CGRequestScreenCaptureAccess.restype = ctypes.c_bool
 
         cf.CFDictionaryGetValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
         cf.CFDictionaryGetValue.restype = ctypes.c_void_p
@@ -73,6 +75,28 @@ def is_display_asleep_or_locked() -> bool:
             if key:
                 cf.CFRelease(key)
             cf.CFRelease(session_dict)
+    except Exception:
+        return False
+
+
+def has_screen_capture_permission() -> bool:
+    """Check macOS Screen Recording TCC status without triggering a prompt."""
+    cg, _cf = _load_mac_frameworks()
+    if cg is None:
+        return True
+    try:
+        return bool(cg.CGPreflightScreenCaptureAccess())
+    except Exception:
+        return True
+
+
+def request_screen_capture_permission() -> bool:
+    """Trigger the macOS Screen Recording permission prompt once."""
+    cg, _cf = _load_mac_frameworks()
+    if cg is None:
+        return True
+    try:
+        return bool(cg.CGRequestScreenCaptureAccess())
     except Exception:
         return False
 

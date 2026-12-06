@@ -41,6 +41,7 @@ from .ambilight import (
     scale_rgb,
     smooth_colors,
 )
+from .audio_sync import AudioReactiveEngine
 from .protocol import (
     INIT_FRAME,
     MAX_ACTIVE_LEDS,
@@ -50,11 +51,14 @@ from .protocol import (
     list_serial_ports,
     open_serial,
 )
+from .sck_capture import SCK_AVAILABLE, SCKCaptureSession
 from .system_mac import (
     DEFAULT_PLIST_PATH,
+    has_screen_capture_permission,
     is_display_asleep_or_locked,
     is_launch_at_login_enabled,
     open_screen_recording_settings,
+    request_screen_capture_permission,
     set_launch_at_login,
 )
 from .telemetry import collect_telemetry
@@ -99,10 +103,13 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "color": [255, 90, 20],
     "breathing_period": 3.0,
     "rainbow_speed": 0.35,
+    "audio_style": "spectrum",
+    "audio_sensitivity": 1.2,
     "menubar_enabled": True,
 }
 
-VALID_MODES = {"off", "ambilight", "solid", "breathing", "rainbow"}
+VALID_MODES = {"off", "ambilight", "audio", "solid", "breathing", "rainbow"}
+VALID_AUDIO_STYLES = {"spectrum", "pulse", "wave"}
 VALID_EDGE_MODES = {"auto", "custom"}
 VALID_STARTS = {"bottom-right", "top-right", "top-left", "bottom-left"}
 VALID_DIRECTIONS = {"ccw", "cw"}
@@ -183,6 +190,12 @@ def sanitize_config(raw: dict[str, Any], base: dict[str, Any] | None = None) -> 
     if "rainbow_speed" in raw:
         cfg["rainbow_speed"] = round(
             _clamp_float(raw["rainbow_speed"], 0.05, 3.0, cfg["rainbow_speed"]), 2
+        )
+    if "audio_style" in raw and raw["audio_style"] in VALID_AUDIO_STYLES:
+        cfg["audio_style"] = raw["audio_style"]
+    if "audio_sensitivity" in raw:
+        cfg["audio_sensitivity"] = round(
+            _clamp_float(raw["audio_sensitivity"], 0.3, 3.0, cfg["audio_sensitivity"]), 2
         )
     if "menubar_enabled" in raw:
         cfg["menubar_enabled"] = bool(raw["menubar_enabled"])
@@ -306,6 +319,7 @@ class LightingController:
         self._paused_sleep: bool = False
         self._calibrating_until: float = 0.0
         self._letterbox: dict[str, int] = {"top": 0, "bottom": 0}
+        self._audio_levels: dict[str, float] = {"bass": 0.0, "mid": 0.0, "treble": 0.0, "level": 0.0}
         self._edge_counts: dict[str, int] = self._compute_initial_counts()
         self._telemetry: dict[str, Any] = collect_telemetry() if enable_telemetry else {}
 
@@ -383,6 +397,8 @@ class LightingController:
                 "paused_sleep": self._paused_sleep,
                 "calibrating": time.monotonic() < self._calibrating_until,
                 "letterbox": dict(self._letterbox),
+                "audio": dict(self._audio_levels),
+                "sck_available": SCK_AVAILABLE,
                 "colors": list(self._last_colors),
                 "edge_counts": dict(self._edge_counts),
                 "telemetry": dict(self._telemetry),
@@ -555,6 +571,7 @@ class LightingController:
         fps: float,
         counts: dict[str, int] | None = None,
         letterbox: tuple[int, int] | None = None,
+        audio: dict[str, float] | None = None,
     ) -> None:
         with self._state_lock:
             self._last_colors = [[r, g, b] for r, g, b in colors]
@@ -566,6 +583,8 @@ class LightingController:
                 self._edge_counts = dict(counts)
             if letterbox is not None:
                 self._letterbox = {"top": letterbox[0], "bottom": letterbox[1]}
+            if audio is not None:
+                self._audio_levels = dict(audio)
         self._notify_listeners()
 
     def _wait_if_display_sleeping(self, ser: serial.Serial, gen: int, led_count: int) -> bool:
@@ -630,6 +649,10 @@ class LightingController:
                         should_retry = self._loop_ambilight(ser, gen)
                         if not should_retry:
                             return
+                    elif mode == "audio":
+                        should_retry = self._loop_audio(ser, gen)
+                        if not should_retry:
+                            return
                     elif mode == "solid":
                         self._loop_solid(ser, gen)
                     elif mode == "breathing":
@@ -647,6 +670,153 @@ class LightingController:
 
     def _loop_ambilight(self, ser: serial.Serial, gen: int) -> bool:
         init_cfg = self.get_config()
+        if sys.platform == "darwin" and not has_screen_capture_permission():
+            self._set_error(
+                "Screen Recording permission is required. Click 'Request Permission' (or toggle LumaEdge ON in "
+                "System Settings -> Privacy & Security -> Screen Recording), then click Quit App and reopen.",
+                permission_issue=True,
+            )
+            return False
+
+        if sys.platform == "darwin" and SCK_AVAILABLE:
+            return self._loop_ambilight_sck(ser, gen, init_cfg)
+        return self._loop_ambilight_mss(ser, gen, init_cfg)
+
+    def _loop_ambilight_sck(self, ser: serial.Serial, gen: int, init_cfg: dict[str, Any]) -> bool:
+        mon_idx = max(1, init_cfg["monitor"])
+        custom_edges = init_cfg["custom_edges"] if init_cfg["edge_mode"] == "custom" else None
+        try:
+            with SCKCaptureSession(
+                display_index=mon_idx,
+                target_fps=init_cfg["fps"],
+                capture_video=True,
+                capture_audio=False,
+            ) as sck:
+                first_frame = None
+                deadline = time.monotonic() + 2.0
+                while time.monotonic() < deadline and not self._stop_event.is_set():
+                    first_frame = sck.get_latest_frame()
+                    if first_frame is not None:
+                        break
+                    self._stop_event.wait(0.02)
+
+                if first_frame is None or detect_black_capture(first_frame):
+                    self._set_error(
+                        "Screen capture returned black or empty frames. Enable LumaEdge in System Settings -> "
+                        "Privacy & Security -> Screen Recording, then click Quit App and reopen.",
+                        permission_issue=True,
+                    )
+                    return False
+
+                height, width = first_frame.shape[:2]
+                top_inset, bot_inset = (
+                    detect_letterbox_insets(first_frame) if init_cfg["auto_letterbox"] else (0, 0)
+                )
+                rects, counts = build_sampling_rects(
+                    width,
+                    height,
+                    init_cfg["edge_thickness"],
+                    init_cfg["mirror"],
+                    leds=init_cfg["leds"],
+                    start=init_cfg["start"],
+                    direction=init_cfg["direction"],
+                    custom_edges=custom_edges,
+                    top_inset=top_inset,
+                    bottom_inset=bot_inset,
+                )
+
+                previous: np.ndarray | None = None
+                last_frame_at: float | None = None
+                last_sleep_check = 0.0
+                frame_counter = 0
+
+                while gen == self._generation and not self._stop_event.is_set():
+                    loop_started = time.monotonic()
+                    cfg = self.get_config()
+
+                    if sck.stream_error:
+                        self._set_error(f"ScreenCaptureKit stream stopped: {sck.stream_error}")
+                        return True
+
+                    if (loop_started - last_sleep_check) >= 0.8:
+                        last_sleep_check = loop_started
+                        if self._wait_if_display_sleeping(ser, gen, cfg["leds"]):
+                            previous = None
+                            last_frame_at = None
+                            continue
+
+                    if self._maybe_send_calibration(ser, cfg["leds"], counts):
+                        self._stop_event.wait(0.08)
+                        continue
+
+                    frame = sck.get_latest_frame()
+                    if frame is None:
+                        self._stop_event.wait(0.01)
+                        continue
+
+                    frame_counter += 1
+                    if frame_counter % 12 == 0:
+                        if cfg["auto_letterbox"]:
+                            new_top, new_bot = detect_letterbox_insets(frame)
+                            if abs(new_top - top_inset) >= 6 or abs(new_bot - bot_inset) >= 6:
+                                top_inset, bot_inset = new_top, new_bot
+                                rects, counts = build_sampling_rects(
+                                    width,
+                                    height,
+                                    cfg["edge_thickness"],
+                                    cfg["mirror"],
+                                    leds=cfg["leds"],
+                                    start=cfg["start"],
+                                    direction=cfg["direction"],
+                                    custom_edges=custom_edges,
+                                    top_inset=top_inset,
+                                    bottom_inset=bot_inset,
+                                )
+                        elif top_inset != 0 or bot_inset != 0:
+                            top_inset, bot_inset = 0, 0
+                            rects, counts = build_sampling_rects(
+                                width,
+                                height,
+                                cfg["edge_thickness"],
+                                cfg["mirror"],
+                                leds=cfg["leds"],
+                                start=cfg["start"],
+                                direction=cfg["direction"],
+                                custom_edges=custom_edges,
+                            )
+
+                    current = sample_edge_colors(frame, rects)
+                    previous = smooth_colors(current, previous, cfg["smooth"])
+                    tuned = apply_color_tuning(
+                        previous,
+                        gamma=cfg["gamma"],
+                        saturation=cfg["saturation"],
+                        black_threshold=cfg["black_threshold"],
+                    )
+                    output_colors = colors_to_tuples(tuned, cfg["brightness"])
+                    output_colors = rotate_colors(output_colors, cfg["rotate"])
+
+                    ser.write(build_multi_color_frame(output_colors))
+                    ser.flush()
+
+                    now = time.monotonic()
+                    fps = 0.0 if last_frame_at is None else 1.0 / max(1e-4, now - last_frame_at)
+                    last_frame_at = now
+                    self._publish_frame(output_colors, fps, counts, (top_inset, bot_inset))
+
+                    interval = 1.0 / max(5, cfg["fps"])
+                    wait = interval - (time.monotonic() - loop_started)
+                    if wait > 0:
+                        self._stop_event.wait(wait)
+        except PermissionError as exc:
+            self._set_error(
+                f"Screen Recording permission denied ({exc}). Enable LumaEdge in System Settings -> Privacy & Security -> Screen Recording.",
+                permission_issue=True,
+            )
+            return False
+        return True
+
+    def _loop_ambilight_mss(self, ser: serial.Serial, gen: int, init_cfg: dict[str, Any]) -> bool:
         with open_screen_capture() as sct:
             monitors = sct.monitors
             mon_idx = init_cfg["monitor"]
@@ -769,6 +939,88 @@ class LightingController:
                 wait = interval - (time.monotonic() - loop_started)
                 if wait > 0:
                     self._stop_event.wait(wait)
+        return True
+
+    def _loop_audio(self, ser: serial.Serial, gen: int) -> bool:
+        if not SCK_AVAILABLE:
+            self._set_error("System Sound Sync requires macOS ScreenCaptureKit.")
+            return False
+        if sys.platform == "darwin" and not has_screen_capture_permission():
+            self._set_error(
+                "System Audio & Screen Recording permission is required for Sound Sync. "
+                "Click 'Request Permission', enable LumaEdge in System Settings, then reopen.",
+                permission_issue=True,
+            )
+            return False
+
+        engine = AudioReactiveEngine(sample_rate=48000, window_size=2048)
+        started_at = time.monotonic()
+        last_frame_at: float | None = None
+        last_sleep_check = 0.0
+
+        try:
+            with SCKCaptureSession(
+                display_index=1,
+                capture_video=False,
+                capture_audio=True,
+                sample_rate=48000,
+                audio_window=2048,
+            ) as sck:
+                while gen == self._generation and not self._stop_event.is_set():
+                    loop_started = time.monotonic()
+                    cfg = self.get_config()
+
+                    if sck.stream_error:
+                        self._set_error(f"Audio capture stopped: {sck.stream_error}")
+                        return True
+
+                    if (loop_started - last_sleep_check) >= 0.8:
+                        last_sleep_check = loop_started
+                        if self._wait_if_display_sleeping(ser, gen, cfg["leds"]):
+                            last_frame_at = None
+                            continue
+
+                    if self._maybe_send_calibration(ser, cfg["leds"]):
+                        self._stop_event.wait(0.08)
+                        continue
+
+                    samples = sck.get_audio_samples()
+                    metrics = engine.analyze(samples, sensitivity=cfg["audio_sensitivity"])
+                    phase = ((loop_started - started_at) * 0.28) % 1.0
+                    colors = engine.render_leds(
+                        metrics,
+                        cfg["leds"],
+                        style=cfg["audio_style"],
+                        brightness=cfg["brightness"],
+                        phase=phase,
+                    )
+                    ser.write(build_multi_color_frame(colors))
+                    ser.flush()
+
+                    now = time.monotonic()
+                    fps = 0.0 if last_frame_at is None else 1.0 / max(1e-4, now - last_frame_at)
+                    last_frame_at = now
+                    self._publish_frame(
+                        colors,
+                        fps,
+                        self._compute_initial_counts(),
+                        audio={
+                            "bass": round(metrics.bass, 2),
+                            "mid": round(metrics.mid, 2),
+                            "treble": round(metrics.treble, 2),
+                            "level": round(metrics.level, 2),
+                        },
+                    )
+
+                    wait = max(0.0, 0.025 - (time.monotonic() - loop_started))
+                    if wait > 0:
+                        self._stop_event.wait(wait)
+        except PermissionError as exc:
+            self._set_error(
+                f"System Audio permission denied ({exc}). Enable LumaEdge in System Settings -> Privacy & Security -> Screen & System Audio Recording.",
+                permission_issue=True,
+            )
+            return False
         return True
 
     def _loop_solid(self, ser: serial.Serial, gen: int) -> None:
@@ -981,6 +1233,11 @@ def make_handler(
             elif path == "/api/open-screen-recording":
                 opened = open_screen_recording_settings()
                 self._send_json({"ok": opened})
+            elif path == "/api/request-screen-recording":
+                granted = request_screen_capture_permission()
+                if not granted:
+                    open_screen_recording_settings()
+                self._send_json({"ok": True, "granted": granted})
             elif path == "/api/show-window":
                 if on_show_window is not None:
                     on_show_window()

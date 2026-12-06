@@ -14,7 +14,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from lumaedge import ambilight, protocol, system_mac, telemetry, webapp  # noqa: E402
+from lumaedge import ambilight, audio_sync, protocol, system_mac, telemetry, webapp  # noqa: E402
 
 
 class TestProtocol(unittest.TestCase):
@@ -80,6 +80,25 @@ class TestAmbilightAndColorEngine(unittest.TestCase):
         self.assertEqual(cal[1], (0, 220, 255))
 
 
+class TestAudioSync(unittest.TestCase):
+    def test_fft_and_render_styles(self) -> None:
+        engine = audio_sync.AudioReactiveEngine(sample_rate=48000, window_size=2048)
+        t = np.arange(2048, dtype=np.float32) / 48000.0
+        bass_tone = 0.6 * np.sin(2.0 * np.pi * 80.0 * t)
+        metrics = engine.analyze(bass_tone, sensitivity=1.5)
+        self.assertGreater(metrics.bass, metrics.treble)
+        self.assertGreater(metrics.level, 0.0)
+
+        for style in ("spectrum", "pulse", "wave"):
+            leds = engine.render_leds(metrics, 50, style=style, brightness=1.0, phase=0.25)
+            self.assertEqual(len(leds), 50)
+            self.assertTrue(any(sum(rgb) > 0 for rgb in leds))
+
+        silent = np.zeros(2048, dtype=np.float32)
+        m_silent = engine.analyze(silent)
+        self.assertEqual(m_silent.level, 0.0)
+
+
 class TestMacHelpersAndTelemetry(unittest.TestCase):
     def test_collect_telemetry_shape(self) -> None:
         snap = telemetry.collect_telemetry()
@@ -131,6 +150,8 @@ class TestWebApp(unittest.TestCase):
                 "custom_edges": {"left": 12, "top": 26, "right": 12, "bottom": 0},
                 "sleep_auto_off": False,
                 "auto_letterbox": False,
+                "audio_style": "pulse",
+                "audio_sensitivity": 9.9,
             }
         )
         self.assertEqual(cfg["mode"], "ambilight")
@@ -141,6 +162,8 @@ class TestWebApp(unittest.TestCase):
         self.assertEqual(cfg["black_threshold"], 40)
         self.assertFalse(cfg["sleep_auto_off"])
         self.assertFalse(cfg["auto_letterbox"])
+        self.assertEqual(cfg["audio_style"], "pulse")
+        self.assertEqual(cfg["audio_sensitivity"], 3.0)
 
     def test_http_endpoints_and_calibration(self) -> None:
         with tempfile.TemporaryDirectory() as td:

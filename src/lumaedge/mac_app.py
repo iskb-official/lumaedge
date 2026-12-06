@@ -163,6 +163,11 @@ class LumaEdgeAppDelegate(AppKit.NSObject):
         self._refresh_menubar()
 
     @objc.IBAction
+    def setModeAudio_(self, _sender: Any) -> None:
+        self.controller.update_config({"mode": "audio"})
+        self._refresh_menubar()
+
+    @objc.IBAction
     def setModeSolid_(self, _sender: Any) -> None:
         self.controller.update_config({"mode": "solid"})
         self._refresh_menubar()
@@ -318,6 +323,7 @@ class LumaEdgeAppDelegate(AppKit.NSObject):
             self.mode_items = {}
             for key, title, sel in (
                 ("ambilight", "Screen Sync", "setModeSync:"),
+                ("audio", "Sound Sync", "setModeAudio:"),
                 ("solid", "Solid Color", "setModeSolid:"),
                 ("breathing", "Breathing", "setModeBreathing:"),
                 ("rainbow", "Rainbow Flow", "setModeRainbow:"),
