@@ -25,6 +25,8 @@ except Exception:
 
 _CV = None
 _CV_INIT = False
+_CM_CDLL = None
+_CM_INIT = False
 _LIB_DISPATCH = None
 _BGRA_FOURCC = 0x42475241  # kCVPixelFormatType_32BGRA
 
@@ -68,6 +70,38 @@ def _get_corevideo() -> ctypes.CDLL | None:
     return _CV
 
 
+def _get_coremedia() -> ctypes.CDLL | None:
+    global _CM_CDLL, _CM_INIT
+    if _CM_INIT:
+        return _CM_CDLL
+    _CM_INIT = True
+    try:
+        cm = ctypes.CDLL("/System/Library/Frameworks/CoreMedia.framework/CoreMedia")
+        cm.CMSampleBufferGetImageBuffer.argtypes = [ctypes.c_void_p]
+        cm.CMSampleBufferGetImageBuffer.restype = ctypes.c_void_p
+        _CM_CDLL = cm
+    except Exception:
+        _CM_CDLL = None
+    return _CM_CDLL
+
+
+def _as_void_p(obj: Any) -> ctypes.c_void_p | None:
+    """Extract a raw C pointer from a PyObjC object, CF ref, or PyObjCPointer."""
+    if obj is None:
+        return None
+    if isinstance(obj, ctypes.c_void_p):
+        return obj if obj.value else None
+    if isinstance(obj, int):
+        return ctypes.c_void_p(obj) if obj else None
+    ptr_int = getattr(obj, "pointerAsInteger", None)
+    if ptr_int is None:
+        try:
+            ptr_int = objc.pyobjc_id(obj)
+        except Exception:
+            return None
+    return ctypes.c_void_p(int(ptr_int)) if ptr_int else None
+
+
 if SCK_AVAILABLE:
 
     class _SCKOutputDelegate(
@@ -91,20 +125,33 @@ if SCK_AVAILABLE:
         ) -> None:
             if sample_buffer is None:
                 return
-            try:
-                if not CM.CMSampleBufferIsValid(sample_buffer):
-                    return
-            except Exception:
-                return
-
-            if sample_type == SCK.SCStreamOutputTypeScreen:
-                self.session._on_video_sample(sample_buffer)
-            elif sample_type == SCK.SCStreamOutputTypeAudio:
-                self.session._on_audio_sample(sample_buffer)
+            with objc.autorelease_pool():
+                try:
+                    session = self.session
+                    if session is None or not session._started:
+                        return
+                    if not CM.CMSampleBufferIsValid(sample_buffer):
+                        return
+                    if sample_type == SCK.SCStreamOutputTypeScreen:
+                        session._on_video_sample(sample_buffer)
+                    elif sample_type == SCK.SCStreamOutputTypeAudio:
+                        session._on_audio_sample(sample_buffer)
+                except Exception as exc:
+                    try:
+                        session = self.session
+                        if session is not None:
+                            session._on_stream_error(f"SCK callback error: {exc}")
+                    except Exception:
+                        pass
 
         def stream_didStopWithError_(self, _stream: Any, error: Any) -> None:
-            if error is not None:
-                self.session._on_stream_error(str(error))
+            with objc.autorelease_pool():
+                try:
+                    session = self.session
+                    if error is not None and session is not None:
+                        session._on_stream_error(str(error))
+                except Exception:
+                    pass
 
 
 class SCKCaptureSession:
@@ -215,6 +262,11 @@ class SCKCaptureSession:
             if not ok:
                 raise RuntimeError(f"Failed to attach audio stream output: {err}")
 
+        self._started = True
+        self._stream = stream
+        self._delegate = delegate
+        self._queue = queue
+
         start_evt = threading.Event()
         start_err: dict[str, Any] = {}
 
@@ -224,14 +276,19 @@ class SCKCaptureSession:
 
         stream.startCaptureWithCompletionHandler_(on_started)
         if not start_evt.wait(timeout=timeout):
+            self._started = False
+            self._stream = None
+            delegate.session = None
+            self._delegate = None
+            self._queue = None
             raise TimeoutError("Timed out starting ScreenCaptureKit stream")
         if start_err.get("error") is not None:
+            self._started = False
+            self._stream = None
+            delegate.session = None
+            self._delegate = None
+            self._queue = None
             raise PermissionError(str(start_err["error"]))
-
-        self._stream = stream
-        self._delegate = delegate
-        self._queue = queue
-        self._started = True
 
     def stop(self) -> None:
         stream = self._stream
@@ -244,6 +301,8 @@ class SCKCaptureSession:
                 done.wait(timeout=1.5)
             except Exception:
                 pass
+        if self._delegate is not None:
+            self._delegate.session = None
         self._delegate = None
         self._queue = None
 
@@ -265,11 +324,14 @@ class SCKCaptureSession:
         cv = _get_corevideo()
         if cv is None:
             return
-        pixel_buf = CM.CMSampleBufferGetImageBuffer(sample_buffer)
-        if pixel_buf is None:
-            return
-        ptr = ctypes.c_void_p(objc.pyobjc_id(pixel_buf))
-        if not ptr.value:
+        cm_cdll = _get_coremedia()
+        sbuf_ptr = _as_void_p(sample_buffer)
+        if cm_cdll is not None and sbuf_ptr is not None:
+            pb_addr = cm_cdll.CMSampleBufferGetImageBuffer(sbuf_ptr)
+            ptr = ctypes.c_void_p(pb_addr) if pb_addr else None
+        else:
+            ptr = _as_void_p(CM.CMSampleBufferGetImageBuffer(sample_buffer))
+        if ptr is None or not ptr.value:
             return
         if cv.CVPixelBufferLockBaseAddress(ptr, 1) != 0:
             return
@@ -299,8 +361,11 @@ class SCKCaptureSession:
         if status != 0 or not raw:
             return
 
-        # ScreenCaptureKit outputs float32 PCM by default; check ASBD if int16
-        samples = np.frombuffer(raw, dtype=np.float32)
+        usable = (len(raw) // 4) * 4
+        if usable < 4:
+            return
+        # ScreenCaptureKit outputs float32 PCM by default
+        samples = np.frombuffer(raw[:usable], dtype=np.float32)
         if samples.size == 0:
             return
         # Handle stereo fallback gracefully if >1 channel delivered

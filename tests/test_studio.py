@@ -215,5 +215,71 @@ class TestWebApp(unittest.TestCase):
             ctrl.stop(turn_off_strip=False)
 
 
+class TestSCKHelpers(unittest.TestCase):
+    def test_as_void_p_variants(self) -> None:
+        from types import SimpleNamespace
+        from lumaedge.sck_capture import _as_void_p
+
+        self.assertIsNone(_as_void_p(None))
+        self.assertIsNone(_as_void_p(0))
+        self.assertEqual(_as_void_p(0x1234).value, 0x1234)
+        fake_ptr = SimpleNamespace(pointerAsInteger=0xABCD00)
+        self.assertEqual(_as_void_p(fake_ptr).value, 0xABCD00)
+
+    def test_sck_synthetic_video_frame(self) -> None:
+        from lumaedge.sck_capture import SCK_AVAILABLE, SCKCaptureSession, _SCKOutputDelegate, _get_corevideo
+        if not SCK_AVAILABLE:
+            self.skipTest("ScreenCaptureKit PyObjC not available")
+        import CoreMedia as CM
+        import ScreenCaptureKit as SCK
+        import ctypes, numpy as np, objc
+
+        cv = _get_corevideo()
+        self.assertIsNotNone(cv)
+        cv.CVPixelBufferCreate.argtypes = [
+            ctypes.c_void_p, ctypes.c_size_t, ctypes.c_size_t,
+            ctypes.c_uint32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p),
+        ]
+        cv.CVPixelBufferCreate.restype = ctypes.c_int32
+        pb_ptr = ctypes.c_void_p()
+        self.assertEqual(cv.CVPixelBufferCreate(None, 32, 24, 0x42475241, None, ctypes.byref(pb_ptr)), 0)
+        self.assertEqual(cv.CVPixelBufferLockBaseAddress(pb_ptr, 0), 0)
+        addr = cv.CVPixelBufferGetBaseAddress(pb_ptr)
+        bpr = int(cv.CVPixelBufferGetBytesPerRow(pb_ptr))
+        buf = (ctypes.c_ubyte * (bpr * 24)).from_address(addr)
+        arr = np.frombuffer(buf, dtype=np.uint8).reshape((24, bpr))
+        arr[:, : 32 * 4].reshape((24, 32, 4))[:, :] = [12, 34, 200, 255]
+        cv.CVPixelBufferUnlockBaseAddress(pb_ptr, 0)
+
+        cm_cdll = ctypes.CDLL("/System/Library/Frameworks/CoreMedia.framework/CoreMedia")
+        cm_cdll.CMVideoFormatDescriptionCreateForImageBuffer.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)
+        ]
+        cm_cdll.CMVideoFormatDescriptionCreateForImageBuffer.restype = ctypes.c_int32
+        cm_cdll.CMSampleBufferCreateReadyWithImageBuffer.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p),
+        ]
+        cm_cdll.CMSampleBufferCreateReadyWithImageBuffer.restype = ctypes.c_int32
+        class Timing(ctypes.Structure):
+            _fields_ = [("d", ctypes.c_int64 * 3), ("p", ctypes.c_int64 * 3), ("dt", ctypes.c_int64 * 3)]
+        fmt_ptr = ctypes.c_void_p()
+        self.assertEqual(cm_cdll.CMVideoFormatDescriptionCreateForImageBuffer(None, pb_ptr, ctypes.byref(fmt_ptr)), 0)
+        sbuf_ptr = ctypes.c_void_p()
+        t = Timing()
+        self.assertEqual(cm_cdll.CMSampleBufferCreateReadyWithImageBuffer(None, pb_ptr, fmt_ptr, ctypes.byref(t), ctypes.byref(sbuf_ptr)), 0)
+        sbuf_obj = objc.objc_object(c_void_p=sbuf_ptr)
+
+        sess = SCKCaptureSession(capture_video=True)
+        sess._started = True
+        delegate = _SCKOutputDelegate.alloc().initWithSession_(sess)
+        delegate.stream_didOutputSampleBuffer_ofType_(None, sbuf_obj, SCK.SCStreamOutputTypeScreen)
+        frame = sess.get_latest_frame()
+        self.assertIsNotNone(frame)
+        self.assertEqual(frame.shape, (24, 32, 4))
+        self.assertEqual(tuple(int(x) for x in frame[12, 16]), (12, 34, 200, 255))
+        self.assertIsNone(sess.stream_error)
+
+
 if __name__ == "__main__":
     unittest.main()
