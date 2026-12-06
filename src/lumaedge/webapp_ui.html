@@ -1,0 +1,916 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LumaEdge · Precision Screen-Sync &amp; Ambient ARGB Control</title>
+  <link rel="icon" type="image/png" href="/icon.png" />
+  <style>
+    :root {
+      --bg: #080b11;
+      --surface: rgba(16, 21, 32, 0.88);
+      --surface-2: #182030;
+      --surface-3: #202a3f;
+      --border: rgba(148, 163, 184, 0.16);
+      --border-strong: rgba(148, 163, 184, 0.28);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #6366f1;
+      --accent-2: #06b6d4;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
+      background:
+        radial-gradient(900px 500px at 12% -10%, rgba(6, 182, 212, 0.12), transparent 60%),
+        radial-gradient(900px 500px at 90% 0%, rgba(99, 102, 241, 0.14), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 22px 24px 28px;
+      -webkit-font-smoothing: antialiased;
+    }
+    .shell { max-width: 1220px; margin: 0 auto; }
+
+    /* Header */
+    header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 16px; margin-bottom: 18px;
+      padding-bottom: 16px; border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 13px; }
+    .brand img {
+      width: 44px; height: 44px; border-radius: 11px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+    }
+    .brand h1 { margin: 0; font-size: 21px; font-weight: 700; letter-spacing: -0.02em; }
+    .brand p { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+
+    .header-actions { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+    .status-pill {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 7px 13px; border-radius: 999px;
+      background: var(--surface); border: 1px solid var(--border);
+      font-size: 12.5px; color: #cbd5e1;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+    .dot.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+    .dot.warn { background: var(--warn); }
+    .dot.err { background: var(--err); box-shadow: 0 0 8px var(--err); }
+
+    button {
+      font: inherit; cursor: pointer;
+      border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+      border-radius: 10px; padding: 8px 13px; font-size: 12.5px; font-weight: 500;
+      transition: transform 0.08s ease, border-color 0.15s ease, background 0.15s ease;
+    }
+    button:hover { border-color: var(--border-strong); background: var(--surface-3); }
+    button:active { transform: scale(0.98); }
+    button.danger {
+      background: rgba(239, 68, 68, 0.13);
+      border-color: rgba(239, 68, 68, 0.42);
+      color: #fecaca;
+    }
+    button.danger:hover { background: rgba(239, 68, 68, 0.24); }
+    button.ghost { background: transparent; }
+
+    .error-banner {
+      display: none; margin-bottom: 16px; padding: 12px 16px; border-radius: 12px;
+      background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.45);
+      color: #fecaca; font-size: 13px; line-height: 1.5;
+    }
+    .error-banner.visible { display: block; }
+
+    /* Telemetry Strip */
+    .telemetry-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    @media (max-width: 980px) { .telemetry-grid { grid-template-columns: repeat(2, 1fr); } }
+    @media (max-width: 560px) { .telemetry-grid { grid-template-columns: 1fr; } }
+
+    .metric-card {
+      background: var(--surface);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 16px;
+    }
+    .metric-top {
+      display: flex; justify-content: space-between; align-items: center;
+      font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em;
+    }
+    .metric-value {
+      margin-top: 7px; font-size: 22px; font-weight: 700;
+      font-variant-numeric: tabular-nums; letter-spacing: -0.02em;
+    }
+    .metric-sub { margin-top: 4px; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .meter-track {
+      margin-top: 10px; height: 5px; width: 100%; border-radius: 999px;
+      background: rgba(148, 163, 184, 0.15); overflow: hidden;
+    }
+    .meter-fill {
+      height: 100%; width: 0%; border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent-2), var(--accent));
+      transition: width 0.35s ease;
+    }
+
+    /* Main Workspace */
+    .grid { display: grid; grid-template-columns: 1.18fr 1fr; gap: 18px; align-items: start; }
+    @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } }
+
+    .card {
+      background: var(--surface);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28);
+    }
+    .card + .card { margin-top: 16px; }
+    .card-header {
+      display: flex; justify-content: space-between; align-items: center;
+      margin-bottom: 14px;
+    }
+    .card-title {
+      margin: 0; font-size: 12.5px; font-weight: 650; color: #cbd5e1;
+      text-transform: uppercase; letter-spacing: 0.07em;
+    }
+
+    /* Monitor Preview */
+    .preview-stage {
+      position: relative; width: 100%; aspect-ratio: 16 / 10;
+      background: radial-gradient(circle at center, #111827 0%, #070a10 100%);
+      border-radius: 14px; border: 1px solid rgba(148, 163, 184, 0.16);
+      overflow: hidden; display: flex; align-items: center; justify-content: center;
+    }
+    .monitor-frame {
+      position: relative; width: 76%; height: 68%; border-radius: 11px;
+      background: #0b101a; border: 2px solid #2b3852;
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.65);
+      display: flex; align-items: center; justify-content: center; flex-direction: column;
+      text-align: center; padding: 14px;
+    }
+    .monitor-frame .mon-label { font-size: 14px; font-weight: 600; color: #e2e8f0; }
+    .monitor-frame .mon-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+    .led-layer { position: absolute; inset: 0; pointer-events: none; }
+    .led-dot {
+      position: absolute; width: 11px; height: 11px; border-radius: 50%;
+      transform: translate(-50%, -50%); border: 1px solid rgba(255, 255, 255, 0.24);
+      transition: background-color 0.08s linear, box-shadow 0.08s linear;
+    }
+    .led-dot.led-zero { width: 14px; height: 14px; border: 2px solid #ffffff; z-index: 2; }
+    .preview-meta {
+      margin-top: 12px; display: flex; justify-content: space-between; flex-wrap: wrap;
+      gap: 8px; font-size: 12px; color: var(--muted);
+    }
+
+    .preset-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+    .preset-chip {
+      padding: 6px 11px; font-size: 12px; border-radius: 999px;
+      background: rgba(99, 102, 241, 0.1); border-color: rgba(99, 102, 241, 0.3);
+      color: #c7d2fe;
+    }
+    .preset-chip:hover { background: rgba(99, 102, 241, 0.22); }
+
+    /* Controls */
+    .mode-tabs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-bottom: 16px; }
+    .mode-btn { padding: 9px 6px; font-size: 12.5px; text-align: center; border-radius: 10px; background: var(--surface-2); }
+    .mode-btn.active {
+      background: linear-gradient(135deg, var(--accent-2), var(--accent));
+      border-color: transparent; color: #fff; font-weight: 600;
+    }
+
+    .field { margin-bottom: 14px; }
+    .field:last-child { margin-bottom: 0; }
+    .field-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 13px; }
+    .field-val { font-variant-numeric: tabular-nums; color: #bae6fd; font-weight: 600; font-size: 12.5px; }
+    select {
+      width: 100%; padding: 9px 11px; border-radius: 10px;
+      border: 1px solid var(--border); background: var(--surface-2);
+      color: var(--text); font: inherit; font-size: 13px;
+    }
+    input[type="range"] { width: 100%; accent-color: var(--accent-2); cursor: pointer; }
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .color-row { display: flex; align-items: center; gap: 12px; }
+    input[type="color"] {
+      width: 52px; height: 38px; border: 1px solid var(--border);
+      border-radius: 10px; background: var(--surface-2); padding: 2px; cursor: pointer;
+    }
+    .swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+    .swatch { width: 25px; height: 25px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.25); padding: 0; }
+
+    /* Toggle Switch */
+    .toggle-row {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 8px 0 2px; font-size: 13px; gap: 12px;
+    }
+    .toggle-sub { font-size: 11.5px; color: var(--muted); display: block; margin-top: 2px; }
+    .switch { position: relative; display: inline-block; width: 42px; height: 24px; flex-shrink: 0; }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider {
+      position: absolute; cursor: pointer; inset: 0;
+      background: #273248; border-radius: 999px; transition: background 0.2s ease;
+    }
+    .slider:before {
+      content: ""; position: absolute; height: 18px; width: 18px; left: 3px; bottom: 3px;
+      background: #fff; border-radius: 50%; transition: transform 0.2s ease;
+    }
+    .switch input:checked + .slider { background: linear-gradient(135deg, var(--accent-2), var(--accent)); }
+    .switch input:checked + .slider:before { transform: translateX(18px); }
+    .switch input:disabled + .slider { opacity: 0.45; cursor: not-allowed; }
+
+    /* Footer & Modal */
+    footer {
+      margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--border);
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;
+      gap: 10px; font-size: 12.5px; color: var(--muted);
+    }
+    footer a { color: #93c5fd; text-decoration: none; }
+    footer a:hover { text-decoration: underline; }
+
+    .modal-backdrop {
+      display: none; position: fixed; inset: 0; background: rgba(3, 6, 12, 0.72);
+      backdrop-filter: blur(6px); align-items: center; justify-content: center; padding: 20px; z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      max-width: 540px; width: 100%; background: #121826; border: 1px solid var(--border-strong);
+      border-radius: 18px; padding: 22px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+    }
+    .modal-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+    .modal-brand { display: flex; align-items: center; gap: 12px; }
+    .modal-brand img { width: 40px; height: 40px; border-radius: 10px; }
+    .modal h2 { margin: 0; font-size: 18px; }
+    .modal p { margin: 8px 0; font-size: 13.5px; line-height: 1.55; color: #cbd5e1; }
+    .modal .dev-box {
+      margin-top: 12px; padding: 13px; border-radius: 12px;
+      background: var(--surface-2); border: 1px solid var(--border); font-size: 13px; line-height: 1.55;
+    }
+    .modal a { color: #7dd3fc; text-decoration: none; }
+    .modal a:hover { text-decoration: underline; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <div class="brand">
+        <img src="/icon.png" alt="LumaEdge" />
+        <div>
+          <h1>LumaEdge</h1>
+          <p>Precision Screen-Sync &amp; Ambient ARGB Control for macOS</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <div class="status-pill">
+          <span class="dot" id="statusDot"></span>
+          <span id="statusText">Connecting…</span>
+        </div>
+        <button id="refreshBtn" type="button">Refresh Devices</button>
+        <button id="aboutBtn" class="ghost" type="button">About</button>
+        <button id="offBtn" class="danger" type="button">Turn Off</button>
+        <button id="quitBtn" type="button" title="Stop background server and turn off LEDs">Quit App</button>
+      </div>
+    </header>
+
+    <div class="error-banner" id="errorBanner"></div>
+
+    <!-- Live System & App Telemetry -->
+    <section class="telemetry-grid">
+      <div class="metric-card">
+        <div class="metric-top">
+          <span>GPU Utilization</span>
+          <span id="gpuModelBadge">—</span>
+        </div>
+        <div class="metric-value" id="gpuUtilVal">—</div>
+        <div class="metric-sub" id="gpuSubVal">Renderer / Tiler / VRAM</div>
+        <div class="meter-track"><div class="meter-fill" id="gpuBar"></div></div>
+      </div>
+
+      <div class="metric-card">
+        <div class="metric-top">
+          <span>System Memory</span>
+          <span id="memPctBadge">—</span>
+        </div>
+        <div class="metric-value" id="memVal">—</div>
+        <div class="metric-sub" id="cpuSubVal">macOS Unified Memory</div>
+        <div class="meter-track"><div class="meter-fill" id="memBar"></div></div>
+      </div>
+
+      <div class="metric-card">
+        <div class="metric-top">
+          <span>LumaEdge Footprint</span>
+          <span id="appCpuBadge">CPU —</span>
+        </div>
+        <div class="metric-value" id="appMemVal">—</div>
+        <div class="metric-sub">Process RSS memory &amp; CPU</div>
+        <div class="meter-track"><div class="meter-fill" id="appBar"></div></div>
+      </div>
+
+      <div class="metric-card">
+        <div class="metric-top">
+          <span>LED Sync Stream</span>
+          <span id="portBadge">USB —</span>
+        </div>
+        <div class="metric-value" id="fpsMetricVal">—</div>
+        <div class="metric-sub" id="ledCountSub">50 active ARGB channels</div>
+        <div class="meter-track"><div class="meter-fill" id="fpsBar"></div></div>
+      </div>
+    </section>
+
+    <div class="grid">
+      <div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Live Strip Preview</h2>
+            <span style="font-size:12px;color:var(--muted)" id="edgeSplitText">R: 9 · T: 16 · L: 9 · B: 16</span>
+          </div>
+          <div class="preview-stage">
+            <div class="monitor-frame">
+              <div class="mon-label" id="monPreviewTitle">Display 1</div>
+              <div class="mon-sub" id="monPreviewSub">50 LEDs · Bottom-Left · Clockwise</div>
+            </div>
+            <div class="led-layer" id="ledLayer"></div>
+          </div>
+          <div class="preview-meta">
+            <span>White ring = LED #0</span>
+            <span>Real-time output frame</span>
+          </div>
+          <div class="preset-row">
+            <button type="button" class="preset-chip" data-preset="cinema">Cinema (Smooth 24Hz)</button>
+            <button type="button" class="preset-chip" data-preset="gaming">Gaming (Fast 60Hz)</button>
+            <button type="button" class="preset-chip" data-preset="focus">Warm Desk Glow</button>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Lighting Mode &amp; Tuning</h2>
+          </div>
+          <div class="mode-tabs" id="modeTabs">
+            <button type="button" class="mode-btn" data-mode="ambilight">Screen Sync</button>
+            <button type="button" class="mode-btn" data-mode="solid">Solid</button>
+            <button type="button" class="mode-btn" data-mode="breathing">Breathing</button>
+            <button type="button" class="mode-btn" data-mode="rainbow">Rainbow</button>
+            <button type="button" class="mode-btn" data-mode="off">Off</button>
+          </div>
+
+          <div id="ambilightPanel">
+            <div class="field">
+              <div class="field-row"><label for="monitorSelect">Target Display</label></div>
+              <select id="monitorSelect"></select>
+            </div>
+            <div class="two-col">
+              <div class="field">
+                <div class="field-row">
+                  <label for="fpsRange">Refresh Rate</label>
+                  <span class="field-val" id="fpsVal">30 FPS</span>
+                </div>
+                <input id="fpsRange" type="range" min="5" max="60" step="1" />
+              </div>
+              <div class="field">
+                <div class="field-row">
+                  <label for="smoothRange">Smoothing</label>
+                  <span class="field-val" id="smoothVal">50%</span>
+                </div>
+                <input id="smoothRange" type="range" min="5" max="100" step="5" />
+              </div>
+            </div>
+            <div class="field">
+              <div class="field-row">
+                <label for="edgeRange">Screen Edge Depth</label>
+                <span class="field-val" id="edgeVal">8%</span>
+              </div>
+              <input id="edgeRange" type="range" min="2" max="25" step="1" />
+            </div>
+          </div>
+
+          <div id="colorPanel" class="hidden">
+            <div class="field">
+              <div class="field-row">
+                <label for="colorPicker">Color</label>
+                <span class="field-val" id="colorHex">#FF5A14</span>
+              </div>
+              <div class="color-row">
+                <input id="colorPicker" type="color" />
+                <div class="swatches" id="swatches"></div>
+              </div>
+            </div>
+          </div>
+
+          <div id="breathingPanel" class="hidden">
+            <div class="field">
+              <div class="field-row">
+                <label for="breathRange">Breathing Cycle</label>
+                <span class="field-val" id="breathVal">3.0 s</span>
+              </div>
+              <input id="breathRange" type="range" min="0.8" max="10.0" step="0.2" />
+            </div>
+          </div>
+
+          <div id="rainbowPanel" class="hidden">
+            <div class="field">
+              <div class="field-row">
+                <label for="rainbowRange">Rainbow Speed</label>
+                <span class="field-val" id="rainbowVal">0.35</span>
+              </div>
+              <input id="rainbowRange" type="range" min="0.05" max="2.0" step="0.05" />
+            </div>
+          </div>
+
+          <div class="field" style="margin-top: 14px;">
+            <div class="field-row">
+              <label for="brightRange">Brightness</label>
+              <span class="field-val" id="brightVal">100%</span>
+            </div>
+            <input id="brightRange" type="range" min="0" max="100" step="2" />
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Hardware, Layout &amp; macOS</h2>
+          </div>
+          <div class="field">
+            <div class="field-row"><label for="portSelect">Serial Port</label></div>
+            <select id="portSelect"></select>
+          </div>
+          <div class="two-col">
+            <div class="field">
+              <div class="field-row">
+                <label for="ledsInput">LED Count</label>
+                <span class="field-val" id="ledsVal">50</span>
+              </div>
+              <input id="ledsInput" type="range" min="4" max="60" step="1" />
+            </div>
+            <div class="field">
+              <div class="field-row">
+                <label for="rotateRange">Corner Offset</label>
+                <span class="field-val" id="rotateVal">0</span>
+              </div>
+              <input id="rotateRange" type="range" min="-15" max="15" step="1" />
+            </div>
+          </div>
+          <div class="two-col">
+            <div class="field">
+              <div class="field-row"><label for="startSelect">Start Corner (Front View)</label></div>
+              <select id="startSelect">
+                <option value="bottom-left">Bottom-Left</option>
+                <option value="bottom-right">Bottom-Right</option>
+                <option value="top-left">Top-Left</option>
+                <option value="top-right">Top-Right</option>
+              </select>
+            </div>
+            <div class="field">
+              <div class="field-row"><label for="dirSelect">Direction (Front View)</label></div>
+              <select id="dirSelect">
+                <option value="cw">Clockwise (CW)</option>
+                <option value="ccw">Counter-Clockwise (CCW)</option>
+              </select>
+            </div>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <span>Mirror Left / Right Sampling</span>
+              <span class="toggle-sub">Flip horizontal edge mapping</span>
+            </div>
+            <label class="switch">
+              <input id="mirrorToggle" type="checkbox" />
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <span>macOS Menu Bar Icon</span>
+              <span class="toggle-sub" id="menubarSub">Show quick-switch controls in macOS menu bar</span>
+            </div>
+            <label class="switch">
+              <input id="menubarToggle" type="checkbox" />
+              <span class="slider"></span>
+            </label>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <footer>
+      <span>LumaEdge v1.0.0 · Developed by <strong>Md Shakib Hasan</strong> · <a href="mailto:shakib@mails.ccnu.edu.cn">shakib@mails.ccnu.edu.cn</a></span>
+      <span><a href="https://www.aiedtech.org" target="_blank" rel="noopener noreferrer">www.aiedtech.org</a></span>
+    </footer>
+  </div>
+
+  <!-- About Developer Modal -->
+  <div class="modal-backdrop" id="aboutModal">
+    <div class="modal">
+      <div class="modal-top">
+        <div class="modal-brand">
+          <img src="/icon.png" alt="LumaEdge" />
+          <div>
+            <h2>LumaEdge v1.0.0</h2>
+            <span style="font-size:12px;color:var(--muted)">Precision Screen-Sync &amp; Ambient ARGB Control for macOS</span>
+          </div>
+        </div>
+        <button id="closeAboutBtn" type="button">Close</button>
+      </div>
+      <div class="dev-box">
+        <strong>Developer: Md Shakib Hasan</strong><br />
+        M.S. Candidate in Computer Technology, Faculty of Artificial Intelligence in Education,
+        Central China Normal University (CCNU), Wuhan · Lead Researcher at the AIEDTech Research Forum.<br />
+        Research spans Neuro-Symbolic AI in Education, Explainable AI (XAI), and AI-driven IoT / embedded systems.<br /><br />
+        <strong>Website:</strong> <a href="https://www.aiedtech.org" target="_blank" rel="noopener noreferrer">https://www.aiedtech.org</a><br />
+        <strong>Email:</strong> <a href="mailto:shakib@mails.ccnu.edu.cn">shakib@mails.ccnu.edu.cn</a>
+      </div>
+      <p style="font-size:12px;color:var(--muted);margin-top:14px;">
+        Licensed under MIT. Built for Artery AT32 USB CDC ARGB controllers (0x2E3C:0x5740) with protocol foundations from zanescope/ansnake.
+      </p>
+    </div>
+  </div>
+
+  <script>
+    const PRESETS = [
+      [255, 60, 20],
+      [255, 160, 20],
+      [255, 255, 255],
+      [40, 220, 120],
+      [0, 210, 255],
+      [40, 100, 255],
+      [165, 55, 255],
+      [255, 20, 120],
+    ];
+
+    let state = null;
+    let monitorsCache = [];
+    let debounceTimer = null;
+    let pollHandle = null;
+
+    const el = (id) => document.getElementById(id);
+
+    function rgbToHex(rgb) {
+      return "#" + rgb.map((v) => Math.max(0, Math.min(255, v)).toString(16).padStart(2, "0")).join("");
+    }
+
+    function hexToRgb(hex) {
+      const clean = hex.replace("#", "");
+      return [
+        parseInt(clean.slice(0, 2), 16) || 0,
+        parseInt(clean.slice(2, 4), 16) || 0,
+        parseInt(clean.slice(4, 6), 16) || 0,
+      ];
+    }
+
+    function buildSwatches() {
+      const wrap = el("swatches");
+      wrap.innerHTML = "";
+      PRESETS.forEach((rgb) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "swatch";
+        btn.style.background = `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
+        btn.addEventListener("click", () => {
+          el("colorPicker").value = rgbToHex(rgb);
+          el("colorHex").textContent = rgbToHex(rgb).toUpperCase();
+          pushConfig({ color: rgb });
+        });
+        wrap.appendChild(btn);
+      });
+    }
+
+    async function pushConfig(patch) {
+      try {
+        const res = await fetch("/api/config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
+        });
+        const data = await res.json();
+        if (data.status) applyStatus(data.status);
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    function pushDebounced(patch, delay = 90) {
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => pushConfig(patch), delay);
+    }
+
+    function computeLedPositions(counts, start, direction) {
+      const leftX = 12, rightX = 88, topY = 16, bottomY = 84;
+      const pts = [];
+      for (let i = 0; i < counts.right; i++) {
+        const t = (i + 0.5) / counts.right;
+        pts.push({ x: rightX, y: bottomY - t * (bottomY - topY) });
+      }
+      for (let i = 0; i < counts.top; i++) {
+        const t = (i + 0.5) / counts.top;
+        pts.push({ x: rightX - t * (rightX - leftX), y: topY });
+      }
+      for (let i = 0; i < counts.left; i++) {
+        const t = (i + 0.5) / counts.left;
+        pts.push({ x: leftX, y: topY + t * (bottomY - topY) });
+      }
+      for (let i = 0; i < counts.bottom; i++) {
+        const t = (i + 0.5) / counts.bottom;
+        pts.push({ x: leftX + t * (rightX - leftX), y: bottomY });
+      }
+
+      const offsets = {
+        "bottom-right": 0,
+        "top-right": counts.right,
+        "top-left": counts.right + counts.top,
+        "bottom-left": counts.right + counts.top + counts.left,
+      };
+      const off = offsets[start] || 0;
+      let ordered = pts.slice(off).concat(pts.slice(0, off));
+      if (direction === "cw") ordered = ordered.reverse();
+      return ordered;
+    }
+
+    function renderPreview(status) {
+      const cfg = status.config;
+      const counts = status.edge_counts || { right: 9, top: 16, left: 9, bottom: 16 };
+      const colors = status.colors || [];
+      const positions = computeLedPositions(counts, cfg.start, cfg.direction);
+      const layer = el("ledLayer");
+
+      if (layer.childElementCount !== positions.length) {
+        layer.innerHTML = "";
+        positions.forEach((pos, idx) => {
+          const dot = document.createElement("div");
+          dot.className = "led-dot" + (idx === 0 ? " led-zero" : "");
+          dot.style.left = pos.x + "%";
+          dot.style.top = pos.y + "%";
+          layer.appendChild(dot);
+        });
+      }
+
+      const n = positions.length;
+      const shift = cfg.mode === "ambilight" ? ((cfg.rotate % n) + n) % n : 0;
+      Array.from(layer.children).forEach((dot, idx) => {
+        const pos = positions[idx];
+        dot.style.left = pos.x + "%";
+        dot.style.top = pos.y + "%";
+        dot.className = "led-dot" + (idx === 0 ? " led-zero" : "");
+        const rgb = colors[(idx + shift) % Math.max(1, colors.length)] || [0, 0, 0];
+        const css = `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
+        dot.style.backgroundColor = css;
+        const lum = rgb[0] + rgb[1] + rgb[2];
+        dot.style.boxShadow = lum > 15 ? `0 0 12px ${css}` : "none";
+      });
+
+      const mon = monitorsCache.find((m) => m.index === cfg.monitor);
+      el("monPreviewTitle").textContent = mon ? `${mon.label} (${mon.width}×${mon.height})` : `Display ${cfg.monitor}`;
+      el("monPreviewSub").textContent = `${cfg.leds} LEDs · ${cfg.start} · ${cfg.direction.toUpperCase()}`;
+      el("edgeSplitText").textContent = `R: ${counts.right} · T: ${counts.top} · L: ${counts.left} · B: ${counts.bottom}`;
+    }
+
+    function renderTelemetry(status) {
+      const t = status.telemetry || {};
+      const cfg = status.config;
+
+      // GPU
+      el("gpuModelBadge").textContent = t.gpu_model || t.cpu_brand || "macOS GPU";
+      if (t.gpu_util_pct !== null && t.gpu_util_pct !== undefined) {
+        el("gpuUtilVal").textContent = `${t.gpu_util_pct}%`;
+        el("gpuBar").style.width = `${Math.min(100, t.gpu_util_pct)}%`;
+        const parts = [];
+        if (t.gpu_renderer_pct != null) parts.push(`Render ${t.gpu_renderer_pct}%`);
+        if (t.gpu_tiler_pct != null) parts.push(`Tiler ${t.gpu_tiler_pct}%`);
+        if (t.gpu_mem_mb != null) parts.push(`${t.gpu_mem_mb} MB VRAM`);
+        el("gpuSubVal").textContent = parts.join(" · ") || "Active";
+      } else {
+        el("gpuUtilVal").textContent = "N/A";
+        el("gpuBar").style.width = "0%";
+        el("gpuSubVal").textContent = "IOAccelerator metrics unavailable";
+      }
+
+      // System Memory
+      if (t.mem_used_gb != null && t.mem_total_gb != null) {
+        el("memVal").textContent = `${t.mem_used_gb} / ${t.mem_total_gb} GB`;
+        el("memPctBadge").textContent = `${t.mem_used_pct}%`;
+        el("memBar").style.width = `${Math.min(100, t.mem_used_pct)}%`;
+        el("cpuSubVal").textContent = t.cpu_brand ? `${t.cpu_brand} · Unified RAM` : "macOS Physical Memory";
+      }
+
+      // App Footprint
+      el("appMemVal").textContent = t.app_memory_mb != null ? `${t.app_memory_mb} MB` : "—";
+      el("appCpuBadge").textContent = t.app_cpu_pct != null ? `CPU ${t.app_cpu_pct}%` : "CPU —";
+      el("appBar").style.width = t.app_memory_mb != null ? `${Math.min(100, (t.app_memory_mb / 256) * 100)}%` : "0%";
+
+      // Sync stream
+      el("fpsMetricVal").textContent = cfg.mode === "off" ? "Off" : (status.fps > 0 ? `${status.fps} FPS` : cfg.mode);
+      el("portBadge").textContent = status.active_port ? status.active_port.replace("/dev/cu.", "") : "No USB";
+      el("ledCountSub").textContent = `${cfg.leds} active ARGB channels`;
+      el("fpsBar").style.width = status.fps > 0 ? `${Math.min(100, (status.fps / 60) * 100)}%` : "0%";
+    }
+
+    function syncControls(status) {
+      const cfg = status.config;
+      const mb = status.menubar || {};
+
+      document.querySelectorAll(".mode-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.mode === cfg.mode);
+      });
+
+      el("ambilightPanel").classList.toggle("hidden", cfg.mode !== "ambilight");
+      el("colorPanel").classList.toggle("hidden", cfg.mode !== "solid" && cfg.mode !== "breathing");
+      el("breathingPanel").classList.toggle("hidden", cfg.mode !== "breathing");
+      el("rainbowPanel").classList.toggle("hidden", cfg.mode !== "rainbow");
+
+      if (document.activeElement !== el("monitorSelect")) el("monitorSelect").value = String(cfg.monitor);
+      if (document.activeElement !== el("portSelect")) el("portSelect").value = cfg.port;
+      if (document.activeElement !== el("fpsRange")) el("fpsRange").value = cfg.fps;
+      el("fpsVal").textContent = `${cfg.fps} FPS`;
+      if (document.activeElement !== el("smoothRange")) el("smoothRange").value = Math.round(cfg.smooth * 100);
+      el("smoothVal").textContent = `${Math.round(cfg.smooth * 100)}%`;
+      if (document.activeElement !== el("edgeRange")) el("edgeRange").value = Math.round(cfg.edge_thickness * 100);
+      el("edgeVal").textContent = `${Math.round(cfg.edge_thickness * 100)}%`;
+      if (document.activeElement !== el("brightRange")) el("brightRange").value = Math.round(cfg.brightness * 100);
+      el("brightVal").textContent = `${Math.round(cfg.brightness * 100)}%`;
+      if (document.activeElement !== el("colorPicker")) el("colorPicker").value = rgbToHex(cfg.color);
+      el("colorHex").textContent = rgbToHex(cfg.color).toUpperCase();
+      if (document.activeElement !== el("breathRange")) el("breathRange").value = cfg.breathing_period;
+      el("breathVal").textContent = `${cfg.breathing_period.toFixed(1)} s`;
+      if (document.activeElement !== el("rainbowRange")) el("rainbowRange").value = cfg.rainbow_speed;
+      el("rainbowVal").textContent = cfg.rainbow_speed.toFixed(2);
+      if (document.activeElement !== el("ledsInput")) el("ledsInput").value = cfg.leds;
+      el("ledsVal").textContent = String(cfg.leds);
+      if (document.activeElement !== el("rotateRange")) el("rotateRange").value = cfg.rotate;
+      el("rotateVal").textContent = String(cfg.rotate);
+      if (document.activeElement !== el("startSelect")) el("startSelect").value = cfg.start;
+      if (document.activeElement !== el("dirSelect")) el("dirSelect").value = cfg.direction;
+      el("mirrorToggle").checked = Boolean(cfg.mirror);
+
+      el("menubarToggle").disabled = !mb.available;
+      el("menubarToggle").checked = Boolean(mb.available && cfg.menubar_enabled);
+      if (!mb.available) {
+        el("menubarSub").textContent = "Install optional 'rumps' package to enable menu bar icon";
+      } else {
+        el("menubarSub").textContent = mb.running
+          ? "Active in macOS top menu bar"
+          : "Hidden from macOS top menu bar";
+      }
+    }
+
+    function applyStatus(status) {
+      state = status;
+      syncControls(status);
+      renderPreview(status);
+      renderTelemetry(status);
+
+      const dot = el("statusDot");
+      const text = el("statusText");
+      const banner = el("errorBanner");
+
+      if (status.error) {
+        dot.className = "dot err";
+        text.textContent = "Attention needed";
+        banner.textContent = status.error;
+        banner.classList.add("visible");
+      } else {
+        banner.classList.remove("visible");
+        if (status.config.mode === "off") {
+          dot.className = "dot warn";
+          text.textContent = `Off · ${status.active_port || "USB ready"}`;
+        } else {
+          dot.className = "dot ok";
+          const fpsPart = status.fps > 0 ? ` · ${status.fps} FPS` : "";
+          text.textContent = `${status.config.mode}${fpsPart}`;
+        }
+      }
+    }
+
+    async function loadDevices() {
+      const res = await fetch("/api/devices");
+      const data = await res.json();
+      monitorsCache = data.monitors || [];
+
+      const monSel = el("monitorSelect");
+      monSel.innerHTML = "";
+      monitorsCache.forEach((m) => {
+        const opt = document.createElement("option");
+        opt.value = String(m.index);
+        opt.textContent = `[${m.index}] ${m.label} (${m.width}×${m.height})`;
+        monSel.appendChild(opt);
+      });
+
+      const portSel = el("portSelect");
+      portSel.innerHTML = "";
+      const autoOpt = document.createElement("option");
+      autoOpt.value = "auto";
+      autoOpt.textContent = "Auto-detect AT32 Controller";
+      portSel.appendChild(autoOpt);
+
+      (data.ports || []).forEach((p) => {
+        const opt = document.createElement("option");
+        opt.value = p.device;
+        opt.textContent = p.is_controller ? `${p.device} (AT32 Controller)` : `${p.device} (${p.description})`;
+        portSel.appendChild(opt);
+      });
+
+      if (state) syncControls(state);
+    }
+
+    async function pollStatus() {
+      try {
+        const res = await fetch("/api/status");
+        const status = await res.json();
+        applyStatus(status);
+      } catch (_err) {
+        el("statusDot").className = "dot err";
+        el("statusText").textContent = "Server stopped";
+      }
+    }
+
+    function wireEvents() {
+      document.querySelectorAll(".mode-btn").forEach((btn) => {
+        btn.addEventListener("click", () => pushConfig({ mode: btn.dataset.mode }));
+      });
+      document.querySelectorAll(".preset-chip").forEach((chip) => {
+        chip.addEventListener("click", () => {
+          const p = chip.dataset.preset;
+          if (p === "cinema") pushConfig({ mode: "ambilight", fps: 24, smooth: 0.35, brightness: 0.85 });
+          else if (p === "gaming") pushConfig({ mode: "ambilight", fps: 60, smooth: 0.75, brightness: 1.0 });
+          else if (p === "focus") pushConfig({ mode: "solid", color: [255, 145, 55], brightness: 0.65 });
+        });
+      });
+
+      el("offBtn").addEventListener("click", () => pushConfig({ mode: "off" }));
+      el("refreshBtn").addEventListener("click", loadDevices);
+      el("aboutBtn").addEventListener("click", () => el("aboutModal").classList.add("open"));
+      el("closeAboutBtn").addEventListener("click", () => el("aboutModal").classList.remove("open"));
+      el("aboutModal").addEventListener("click", (e) => {
+        if (e.target === el("aboutModal")) el("aboutModal").classList.remove("open");
+      });
+
+      el("quitBtn").addEventListener("click", async () => {
+        clearInterval(pollHandle);
+        try { await fetch("/api/quit", { method: "POST", body: "{}" }); } catch (_e) {}
+        el("statusDot").className = "dot warn";
+        el("statusText").textContent = "App quit (LEDs off)";
+      });
+
+      el("monitorSelect").addEventListener("change", (e) => pushConfig({ monitor: Number(e.target.value) }));
+      el("portSelect").addEventListener("change", (e) => pushConfig({ port: e.target.value }));
+      el("startSelect").addEventListener("change", (e) => pushConfig({ start: e.target.value }));
+      el("dirSelect").addEventListener("change", (e) => pushConfig({ direction: e.target.value }));
+      el("mirrorToggle").addEventListener("change", (e) => pushConfig({ mirror: e.target.checked }));
+      el("menubarToggle").addEventListener("change", (e) => pushConfig({ menubar_enabled: e.target.checked }));
+
+      el("fpsRange").addEventListener("input", (e) => {
+        el("fpsVal").textContent = `${e.target.value} FPS`;
+        pushDebounced({ fps: Number(e.target.value) });
+      });
+      el("smoothRange").addEventListener("input", (e) => {
+        el("smoothVal").textContent = `${e.target.value}%`;
+        pushDebounced({ smooth: Number(e.target.value) / 100 });
+      });
+      el("edgeRange").addEventListener("input", (e) => {
+        el("edgeVal").textContent = `${e.target.value}%`;
+        pushDebounced({ edge_thickness: Number(e.target.value) / 100 }, 180);
+      });
+      el("brightRange").addEventListener("input", (e) => {
+        el("brightVal").textContent = `${e.target.value}%`;
+        pushDebounced({ brightness: Number(e.target.value) / 100 });
+      });
+      el("colorPicker").addEventListener("input", (e) => {
+        el("colorHex").textContent = e.target.value.toUpperCase();
+        pushDebounced({ color: hexToRgb(e.target.value) });
+      });
+      el("breathRange").addEventListener("input", (e) => {
+        el("breathVal").textContent = `${Number(e.target.value).toFixed(1)} s`;
+        pushDebounced({ breathing_period: Number(e.target.value) });
+      });
+      el("rainbowRange").addEventListener("input", (e) => {
+        el("rainbowVal").textContent = Number(e.target.value).toFixed(2);
+        pushDebounced({ rainbow_speed: Number(e.target.value) });
+      });
+      el("ledsInput").addEventListener("input", (e) => {
+        el("ledsVal").textContent = e.target.value;
+        pushDebounced({ leds: Number(e.target.value) }, 180);
+      });
+      el("rotateRange").addEventListener("input", (e) => {
+        el("rotateVal").textContent = e.target.value;
+        pushDebounced({ rotate: Number(e.target.value) });
+      });
+    }
+
+    (async function init() {
+      buildSwatches();
+      wireEvents();
+      await loadDevices();
+      await pollStatus();
+      pollHandle = setInterval(pollStatus, 100);
+    })();
+  </script>
+</body>
+</html>
