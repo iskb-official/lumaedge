@@ -24,7 +24,7 @@ LumaEdge is a lightweight, native macOS desktop app (`NSWindow` + `WKWebView` + 
 ## Quick Install (macOS)
 
 ### Option 1: Direct Drag-and-Drop DMG (Apple Silicon M1/M2/M3/M4 — Recommended)
-1. Open **`LumaEdge-1.0.0-arm64.dmg`**.
+1. Open **`LumaEdge-1.1.0-arm64.dmg`**.
 2. Drag **`LumaEdge.app`** into the **`Applications`** folder (no Python installation required).
 3. Launch **LumaEdge** from `/Applications` or **Spotlight** (`Cmd + Space`). *(If macOS says the app is from an unidentified developer, **Right-click → Open** once, or run `xattr -dr com.apple.quarantine "/Applications/LumaEdge.app"`.)*
 4. On first use of **Screen Sync**, click **Open Screen Recording Settings** in the UI (or go to **System Settings → Privacy & Security → Screen Recording**), enable **LumaEdge**, then click **Quit App** and reopen **LumaEdge**.
