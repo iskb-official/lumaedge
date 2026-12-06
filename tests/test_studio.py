@@ -149,7 +149,8 @@ class TestWebApp(unittest.TestCase):
                 plist_path=Path(td) / "login.plist",
                 enable_telemetry=False,
             )
-            handler_cls = webapp.make_handler(ctrl)
+            shown = []
+            handler_cls = webapp.make_handler(ctrl, on_show_window=lambda: shown.append(True))
 
             def call(method: str, path: str, body: bytes = b"") -> tuple[int, bytes]:
                 out = io.BytesIO()
@@ -176,6 +177,10 @@ class TestWebApp(unittest.TestCase):
             status = json.loads(raw)
             self.assertIn("launch_at_login", status)
             self.assertIn("letterbox", status)
+
+            code, raw = call("POST", "/api/show-window", b"{}")
+            self.assertEqual(code, 200)
+            self.assertEqual(shown, [True])
 
             code, raw = call("POST", "/api/test-leds", json.dumps({"duration": 2.0}).encode())
             self.assertEqual(code, 200)

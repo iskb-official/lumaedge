@@ -38,6 +38,7 @@ mkdir -p "$PYINSTALLER_CONFIG_DIR"
   --specpath "$PROJECT_DIR/build" \
   --add-data "$PROJECT_DIR/src/lumaedge/webapp_ui.html:lumaedge" \
   --add-data "$PROJECT_DIR/src/lumaedge/icon.png:lumaedge" \
+  --hidden-import "WebKit" \
   --hidden-import "rumps" \
   --hidden-import "objc" \
   --hidden-import "AppKit" \
@@ -51,7 +52,7 @@ PLIST="$APP_BUNDLE/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName LumaEdge" "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string LumaEdge" "$PLIST"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 1.0.0" "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string 1.0.0" "$PLIST"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion 1.0.0" "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string 1.0.0" "$PLIST"
-/usr/libexec/PlistBuddy -c "Set :LSUIElement true" "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :LSUIElement bool true" "$PLIST"
+/usr/libexec/PlistBuddy -c "Set :LSUIElement false" "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :LSUIElement bool false" "$PLIST"
 /usr/libexec/PlistBuddy -c "Set :NSHighResolutionCapable true" "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :NSHighResolutionCapable bool true" "$PLIST"
 /usr/libexec/PlistBuddy -c "Set :NSScreenCaptureUsageDescription LumaEdge captures screen edges to sync your ARGB LED strip." "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :NSScreenCaptureUsageDescription string LumaEdge captures screen edges to sync your ARGB LED strip." "$PLIST"
 

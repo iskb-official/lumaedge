@@ -4,7 +4,7 @@
 
 Developed by **Md Shakib Hasan** (`shakib@mails.ccnu.edu.cn` · [www.aiedtech.org](https://www.aiedtech.org))
 
-LumaEdge is a lightweight, native macOS screen-sync (Ambilight) studio and controller for USB CDC ARGB LED strips (`AT32 Virtual Com Port`, `0x2E3C:0x5740`). No strip cutting, soldering, or Windows VM required — works on both Apple Silicon and Intel Macs.
+LumaEdge is a lightweight, native macOS desktop app (`NSWindow` + `WKWebView` + Menu Bar) and ARGB controller for USB CDC LED strips (`AT32 Virtual Com Port`, `0x2E3C:0x5740`). No strip cutting, soldering, or Windows VM required — works on both Apple Silicon and Intel Macs.
 
 ---
 

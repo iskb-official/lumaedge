@@ -55,18 +55,11 @@ cat > "$LAUNCHER_SH" <<EOF
 #!/bin/zsh
 URL="http://127.0.0.1:8765"
 if curl -fsS --max-time 0.4 "\$URL/api/status" >/dev/null 2>&1; then
-  open "\$URL"
+  curl -fsS -X POST "\$URL/api/show-window" -d "{}" >/dev/null 2>&1 || open "\$URL"
   exit 0
 fi
 
-nohup "$VENV_DIR/bin/python" -m lumaedge.webapp --no-browser > "$LOG_DIR/LumaEdge.log" 2>&1 < /dev/null &
-for _ in {1..20}; do
-  if curl -fsS --max-time 0.3 "\$URL/api/status" >/dev/null 2>&1; then
-    break
-  fi
-  sleep 0.15
-done
-open "\$URL"
+nohup "$VENV_DIR/bin/python" -m lumaedge.mac_app > "$LOG_DIR/LumaEdge.log" 2>&1 < /dev/null &
 EOF
 chmod +x "$LAUNCHER_SH"
 

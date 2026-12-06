@@ -870,7 +870,9 @@ class LightingController:
 
 
 def make_handler(
-    controller: LightingController, on_quit: Callable[[], None] | None = None
+    controller: LightingController,
+    on_quit: Callable[[], None] | None = None,
+    on_show_window: Callable[[], None] | None = None,
 ) -> type[BaseHTTPRequestHandler]:
     """Create HTTP handler bound to a LightingController instance."""
 
@@ -979,6 +981,10 @@ def make_handler(
             elif path == "/api/open-screen-recording":
                 opened = open_screen_recording_settings()
                 self._send_json({"ok": opened})
+            elif path == "/api/show-window":
+                if on_show_window is not None:
+                    on_show_window()
+                self._send_json({"ok": True})
             elif path == "/api/quit":
                 self._send_json({"ok": True})
                 if on_quit is not None:
@@ -1007,21 +1013,20 @@ def _is_already_running(url: str) -> bool:
         return False
 
 
-def main() -> None:
-    args = parse_args()
-    if args.menubar_worker:
-        from .menubar import LumaEdgeMenuBar
-
-        LumaEdgeMenuBar(f"http://{args.host}:{args.http_port}").run()
-        return
-
-    url = f"http://{args.host}:{args.http_port}"
+def run_web_server(
+    host: str = "127.0.0.1",
+    http_port: int = 8765,
+    no_browser: bool = False,
+    no_menubar: bool = False,
+) -> None:
+    """Run LumaEdge in headless / browser-UI mode."""
+    url = f"http://{host}:{http_port}"
     if _is_already_running(url):
-        if not args.no_browser:
+        if not no_browser:
             webbrowser.open(url)
         return
 
-    menubar = None if args.no_menubar else MenuBarManager(args.host, args.http_port)
+    menubar = None if no_menubar else MenuBarManager(host, http_port)
     controller = LightingController(menubar=menubar)
     server_ref: list[ThreadingHTTPServer] = []
 
@@ -1031,20 +1036,20 @@ def main() -> None:
 
     handler = make_handler(controller, on_quit=request_shutdown)
     try:
-        server = ThreadingHTTPServer((args.host, args.http_port), handler)
+        server = ThreadingHTTPServer((host, http_port), handler)
     except OSError as exc:
         if _is_already_running(url):
-            if not args.no_browser:
+            if not no_browser:
                 webbrowser.open(url)
             return
-        sys.exit(f"Failed to bind http://{args.host}:{args.http_port}: {exc}")
+        sys.exit(f"Failed to bind http://{host}:{http_port}: {exc}")
 
     server_ref.append(server)
     actual_port = server.server_address[1]
     if menubar is not None:
-        menubar.set_endpoint(args.host, actual_port)
+        menubar.set_endpoint(host, actual_port)
 
-    url = f"http://{args.host}:{actual_port}"
+    actual_url = f"http://{host}:{actual_port}"
     atexit.register(lambda: controller.stop(turn_off_strip=True))
 
     def _handle_signal(_signum: int, _frame: Any) -> None:
@@ -1053,17 +1058,33 @@ def main() -> None:
     signal.signal(signal.SIGINT, _handle_signal)
     signal.signal(signal.SIGTERM, _handle_signal)
 
-    print(f"LumaEdge running at {url}", flush=True)
+    print(f"LumaEdge running at {actual_url}", flush=True)
     controller.start()
 
-    if not args.no_browser:
-        threading.Timer(0.35, lambda: webbrowser.open(url)).start()
+    if not no_browser:
+        threading.Timer(0.35, lambda: webbrowser.open(actual_url)).start()
 
     try:
         server.serve_forever()
     finally:
         server.server_close()
         controller.stop(turn_off_strip=True)
+
+
+def main() -> None:
+    args = parse_args()
+    if args.menubar_worker:
+        from .menubar import LumaEdgeMenuBar
+
+        LumaEdgeMenuBar(f"http://{args.host}:{args.http_port}").run()
+        return
+
+    run_web_server(
+        host=args.host,
+        http_port=args.http_port,
+        no_browser=args.no_browser,
+        no_menubar=args.no_menubar,
+    )
 
 
 if __name__ == "__main__":

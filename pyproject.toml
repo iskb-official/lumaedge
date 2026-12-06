@@ -17,6 +17,7 @@ dependencies = [
   "pyserial>=3.5",
   "mss>=9.0",
   "numpy>=1.24",
+  "pyobjc-framework-WebKit>=10.0; sys_platform == 'darwin'",
 ]
 
 [project.optional-dependencies]
@@ -25,7 +26,8 @@ menubar = [
 ]
 
 [project.scripts]
-lumaedge = "lumaedge.webapp:main"
+lumaedge = "lumaedge.mac_app:main"
+lumaedge-web = "lumaedge.webapp:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

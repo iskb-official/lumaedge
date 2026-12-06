@@ -117,9 +117,9 @@ def set_launch_at_login(
     if enabled:
         py_bin = python_executable or sys.executable
         if getattr(sys, "frozen", False) and python_executable is None:
-            prog_args = [py_bin, "--no-browser"]
+            prog_args = [py_bin, "--background"]
         else:
-            prog_args = [py_bin, "-m", "lumaedge.webapp", "--no-browser"]
+            prog_args = [py_bin, "-m", "lumaedge.mac_app", "--background"]
         plist_data = {
             "Label": LAUNCH_AGENT_LABEL,
             "ProgramArguments": prog_args,
