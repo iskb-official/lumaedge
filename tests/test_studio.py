@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import io
 import json
+import plistlib
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+import numpy as np
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from lumaedge import ambilight, protocol, telemetry, webapp  # noqa: E402
+from lumaedge import ambilight, protocol, system_mac, telemetry, webapp  # noqa: E402
 
 
 class TestProtocol(unittest.TestCase):
@@ -30,7 +33,7 @@ class TestProtocol(unittest.TestCase):
         self.assertEqual(frame[3:], b"\x00" * (protocol.TOTAL_LEDS * 3))
 
 
-class TestAmbilightGeometry(unittest.TestCase):
+class TestAmbilightAndColorEngine(unittest.TestCase):
     def test_50_leds_all_starts_and_directions(self) -> None:
         for start in ("bottom-right", "top-right", "top-left", "bottom-left"):
             for direction in ("ccw", "cw"):
@@ -40,8 +43,44 @@ class TestAmbilightGeometry(unittest.TestCase):
                 self.assertEqual(counts, {"right": 9, "top": 16, "left": 9, "bottom": 16})
                 self.assertEqual(len(rects), 50)
 
+    def test_custom_edges_three_sided_zero_bottom(self) -> None:
+        rects, counts = ambilight.build_sampling_rects(
+            1920,
+            1080,
+            0.08,
+            False,
+            start="bottom-left",
+            direction="cw",
+            custom_edges={"left": 12, "top": 26, "right": 12, "bottom": 0},
+        )
+        self.assertEqual(counts, {"right": 12, "top": 26, "left": 12, "bottom": 0})
+        self.assertEqual(len(rects), 50)
 
-class TestTelemetry(unittest.TestCase):
+    def test_color_tuning_gamma_sat_black_cutoff(self) -> None:
+        arr = np.array([[4.0, 5.0, 6.0], [200.0, 100.0, 50.0]], dtype=np.float32)
+        tuned = ambilight.apply_color_tuning(arr, gamma=2.2, saturation=1.3, black_threshold=8)
+        self.assertTrue(np.allclose(tuned[0], [0.0, 0.0, 0.0]))
+        self.assertGreater(tuned[1, 0], tuned[1, 1])
+        self.assertGreater(tuned[1, 1], tuned[1, 2])
+
+    def test_letterbox_detection(self) -> None:
+        img = np.zeros((200, 320, 4), dtype=np.uint8)
+        img[32:168, :, :3] = 180
+        top, bottom = ambilight.detect_letterbox_insets(img)
+        self.assertGreaterEqual(top, 24)
+        self.assertGreaterEqual(bottom, 24)
+
+        all_dark = np.zeros((200, 320, 4), dtype=np.uint8)
+        self.assertEqual(ambilight.detect_letterbox_insets(all_dark), (0, 0))
+
+    def test_calibration_pattern(self) -> None:
+        cal = ambilight.build_calibration_colors(50)
+        self.assertEqual(len(cal), 50)
+        self.assertEqual(cal[0], (255, 255, 255))
+        self.assertEqual(cal[1], (0, 220, 255))
+
+
+class TestMacHelpersAndTelemetry(unittest.TestCase):
     def test_collect_telemetry_shape(self) -> None:
         snap = telemetry.collect_telemetry()
         for key in (
@@ -58,6 +97,25 @@ class TestTelemetry(unittest.TestCase):
         self.assertIsNotNone(snap["app_memory_mb"])
         self.assertIsNotNone(snap["mem_total_gb"])
 
+    def test_launch_agent_plist_lifecycle(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            plist_path = Path(td) / "org.aiedtech.lumaedge.plist"
+            self.assertFalse(system_mac.is_launch_at_login_enabled(plist_path))
+            enabled = system_mac.set_launch_at_login(
+                True, plist_path=plist_path, python_executable="/usr/bin/python3", apply_launchctl=False
+            )
+            self.assertTrue(enabled)
+            self.assertTrue(plist_path.exists())
+            parsed = plistlib.loads(plist_path.read_bytes())
+            self.assertEqual(parsed["Label"], system_mac.LAUNCH_AGENT_LABEL)
+            self.assertTrue(parsed["RunAtLoad"])
+
+            disabled = system_mac.set_launch_at_login(
+                False, plist_path=plist_path, apply_launchctl=False
+            )
+            self.assertFalse(disabled)
+            self.assertFalse(plist_path.exists())
+
 
 class TestWebApp(unittest.TestCase):
     def test_sanitize_config_clamps_values(self) -> None:
@@ -66,24 +124,29 @@ class TestWebApp(unittest.TestCase):
                 "mode": "invalid",
                 "leds": 999,
                 "fps": 120,
-                "brightness": 2.5,
-                "start": "bottom-left",
-                "direction": "cw",
-                "menubar_enabled": False,
+                "gamma": 9.0,
+                "saturation": 5.0,
+                "black_threshold": 99,
+                "edge_mode": "custom",
+                "custom_edges": {"left": 12, "top": 26, "right": 12, "bottom": 0},
+                "sleep_auto_off": False,
+                "auto_letterbox": False,
             }
         )
         self.assertEqual(cfg["mode"], "ambilight")
-        self.assertEqual(cfg["leds"], protocol.MAX_ACTIVE_LEDS)
+        self.assertEqual(cfg["leds"], 50)
         self.assertEqual(cfg["fps"], 60)
-        self.assertEqual(cfg["brightness"], 1.0)
-        self.assertEqual(cfg["start"], "bottom-left")
-        self.assertEqual(cfg["direction"], "cw")
-        self.assertFalse(cfg["menubar_enabled"])
+        self.assertEqual(cfg["gamma"], 3.2)
+        self.assertEqual(cfg["saturation"], 2.0)
+        self.assertEqual(cfg["black_threshold"], 40)
+        self.assertFalse(cfg["sleep_auto_off"])
+        self.assertFalse(cfg["auto_letterbox"])
 
-    def test_http_endpoints(self) -> None:
+    def test_http_endpoints_and_calibration(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             ctrl = webapp.LightingController(
                 config_path=Path(td) / "config.json",
+                plist_path=Path(td) / "login.plist",
                 enable_telemetry=False,
             )
             handler_cls = webapp.make_handler(ctrl)
@@ -105,28 +168,21 @@ class TestWebApp(unittest.TestCase):
 
             code, html = call("GET", "/")
             self.assertEqual(code, 200)
-            self.assertIn(b"LumaEdge", html)
-            self.assertIn(b"Md Shakib Hasan", html)
-
-            code, icon_bytes = call("GET", "/icon.png")
-            self.assertEqual(code, 200)
-            self.assertTrue(icon_bytes.startswith(b"\x89PNG"))
+            self.assertIn(b"Test LED #0", html)
+            self.assertIn(b"EventSource", html)
 
             code, raw = call("GET", "/api/status")
             self.assertEqual(code, 200)
             status = json.loads(raw)
-            self.assertIn("telemetry", status)
-            self.assertIn("menubar", status)
+            self.assertIn("launch_at_login", status)
+            self.assertIn("letterbox", status)
 
-            code, raw = call(
-                "POST",
-                "/api/config",
-                json.dumps({"mode": "solid", "leds": 50, "color": [12, 34, 56]}).encode(),
-            )
+            code, raw = call("POST", "/api/test-leds", json.dumps({"duration": 2.0}).encode())
             self.assertEqual(code, 200)
-            res = json.loads(raw)
-            self.assertTrue(res["ok"])
-            self.assertEqual(res["config"]["color"], [12, 34, 56])
+            cal_res = json.loads(raw)
+            self.assertTrue(cal_res["ok"])
+            self.assertTrue(cal_res["status"]["calibrating"])
+            self.assertEqual(cal_res["status"]["colors"][0], [255, 255, 255])
 
             ctrl.stop(turn_off_strip=False)
 

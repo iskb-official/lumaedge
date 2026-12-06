@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""LumaEdge local web server, lighting engine, telemetry, and menu bar coordinator."""
+"""LumaEdge local web server, lighting engine, SSE stream, and macOS coordinator."""
 
 from __future__ import annotations
 
@@ -24,12 +24,16 @@ import serial
 
 from .ambilight import (
     allocate_edge_leds,
+    apply_color_tuning,
     breathing_brightness,
+    build_calibration_colors,
     build_sampling_rects,
     colors_to_tuples,
     compute_rainbow_colors,
     detect_black_capture,
+    detect_letterbox_insets,
     list_monitors_info,
+    normalize_custom_edges,
     open_screen_capture,
     rotate_colors,
     sample_edge_colors,
@@ -45,6 +49,13 @@ from .protocol import (
     list_serial_ports,
     open_serial,
 )
+from .system_mac import (
+    DEFAULT_PLIST_PATH,
+    is_display_asleep_or_locked,
+    is_launch_at_login_enabled,
+    open_screen_recording_settings,
+    set_launch_at_login,
+)
 from .telemetry import collect_telemetry
 
 UI_HTML_PATH = Path(__file__).with_name("webapp_ui.html")
@@ -57,6 +68,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "port": "auto",
     "monitor": 1,
     "leds": 50,
+    "edge_mode": "auto",
+    "custom_edges": {"right": 9, "top": 16, "left": 9, "bottom": 16},
     "start": "bottom-left",
     "direction": "cw",
     "mirror": False,
@@ -65,6 +78,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "brightness": 1.0,
     "smooth": 0.5,
     "edge_thickness": 0.08,
+    "gamma": 2.2,
+    "saturation": 1.25,
+    "black_threshold": 8,
+    "auto_letterbox": True,
+    "sleep_auto_off": True,
     "color": [255, 90, 20],
     "breathing_period": 3.0,
     "rainbow_speed": 0.35,
@@ -72,6 +90,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
 }
 
 VALID_MODES = {"off", "ambilight", "solid", "breathing", "rainbow"}
+VALID_EDGE_MODES = {"auto", "custom"}
 VALID_STARTS = {"bottom-right", "top-right", "top-left", "bottom-left"}
 VALID_DIRECTIONS = {"ccw", "cw"}
 
@@ -97,14 +116,23 @@ def _clamp_float(value: Any, low: float, high: float, default: float) -> float:
 def sanitize_config(raw: dict[str, Any], base: dict[str, Any] | None = None) -> dict[str, Any]:
     """Validate and clamp configuration values."""
     cfg = dict(base or DEFAULT_CONFIG)
+    cfg["custom_edges"] = dict(cfg.get("custom_edges", DEFAULT_CONFIG["custom_edges"]))
+
     if "mode" in raw and raw["mode"] in VALID_MODES:
         cfg["mode"] = raw["mode"]
     if "port" in raw and isinstance(raw["port"], str) and raw["port"].strip():
         cfg["port"] = raw["port"].strip()
     if "monitor" in raw:
         cfg["monitor"] = _clamp_int(raw["monitor"], 0, 16, cfg["monitor"])
+    if "edge_mode" in raw and raw["edge_mode"] in VALID_EDGE_MODES:
+        cfg["edge_mode"] = raw["edge_mode"]
+    if "custom_edges" in raw and isinstance(raw["custom_edges"], dict):
+        cfg["custom_edges"] = normalize_custom_edges(raw["custom_edges"], cfg["leds"])
     if "leds" in raw:
         cfg["leds"] = _clamp_int(raw["leds"], 4, MAX_ACTIVE_LEDS, cfg["leds"])
+    if cfg["edge_mode"] == "custom":
+        cfg["leds"] = sum(cfg["custom_edges"].values())
+
     if "start" in raw and raw["start"] in VALID_STARTS:
         cfg["start"] = raw["start"]
     if "direction" in raw and raw["direction"] in VALID_DIRECTIONS:
@@ -123,6 +151,16 @@ def sanitize_config(raw: dict[str, Any], base: dict[str, Any] | None = None) -> 
         cfg["edge_thickness"] = round(
             _clamp_float(raw["edge_thickness"], 0.02, 0.3, cfg["edge_thickness"]), 3
         )
+    if "gamma" in raw:
+        cfg["gamma"] = round(_clamp_float(raw["gamma"], 1.0, 3.2, cfg["gamma"]), 2)
+    if "saturation" in raw:
+        cfg["saturation"] = round(_clamp_float(raw["saturation"], 0.5, 2.0, cfg["saturation"]), 2)
+    if "black_threshold" in raw:
+        cfg["black_threshold"] = _clamp_int(raw["black_threshold"], 0, 40, cfg["black_threshold"])
+    if "auto_letterbox" in raw:
+        cfg["auto_letterbox"] = bool(raw["auto_letterbox"])
+    if "sleep_auto_off" in raw:
+        cfg["sleep_auto_off"] = bool(raw["sleep_auto_off"])
     if "color" in raw and isinstance(raw["color"], (list, tuple)) and len(raw["color"]) == 3:
         cfg["color"] = [_clamp_int(c, 0, 255, 255) for c in raw["color"]]
     if "breathing_period" in raw:
@@ -201,20 +239,24 @@ class MenuBarManager:
 
 
 class LightingController:
-    """Thread-safe lighting engine with telemetry caching and USB auto-reconnect."""
+    """Thread-safe lighting engine with SSE notifications, telemetry, sleep pause, and calibration."""
 
     def __init__(
         self,
         config_path: Path = DEFAULT_CONFIG_PATH,
+        plist_path: Path = DEFAULT_PLIST_PATH,
         menubar: MenuBarManager | None = None,
         enable_telemetry: bool = True,
     ) -> None:
         self._config_path = config_path
+        self._plist_path = plist_path
         self._menubar = menubar
         self._lock = threading.Lock()
         self._state_lock = threading.Lock()
+        self._notify_cond = threading.Condition()
         self._stop_event = threading.Event()
         self._telemetry_stop = threading.Event()
+        self._shutdown_event = threading.Event()
         self._worker: threading.Thread | None = None
         self._telemetry_thread: threading.Thread | None = None
         self._generation = 0
@@ -224,7 +266,11 @@ class LightingController:
         self._last_colors: list[list[int]] = [[0, 0, 0]] * self._config["leds"]
         self._fps: float = 0.0
         self._error: str | None = None
-        self._edge_counts: dict[str, int] = allocate_edge_leds(self._config["leds"], 1920, 1080)
+        self._permission_issue: bool = False
+        self._paused_sleep: bool = False
+        self._calibrating_until: float = 0.0
+        self._letterbox: dict[str, int] = {"top": 0, "bottom": 0}
+        self._edge_counts: dict[str, int] = self._compute_initial_counts()
         self._telemetry: dict[str, Any] = collect_telemetry() if enable_telemetry else {}
 
         if enable_telemetry:
@@ -233,11 +279,29 @@ class LightingController:
             )
             self._telemetry_thread.start()
 
+    def _compute_initial_counts(self) -> dict[str, int]:
+        if self._config["edge_mode"] == "custom":
+            return dict(self._config["custom_edges"])
+        return allocate_edge_leds(self._config["leds"], 1920, 1080)
+
+    def _notify_listeners(self) -> None:
+        with self._notify_cond:
+            self._notify_cond.notify_all()
+
+    def wait_for_update(self, timeout: float = 4.0) -> bool:
+        """Wait for a state change or timeout for SSE stream keepalive."""
+        if self._shutdown_event.is_set():
+            return False
+        with self._notify_cond:
+            self._notify_cond.wait(timeout=timeout)
+        return not self._shutdown_event.is_set()
+
     def _telemetry_loop(self) -> None:
         while not self._telemetry_stop.is_set():
             snap = collect_telemetry()
             with self._state_lock:
                 self._telemetry = snap
+            self._notify_listeners()
             self._telemetry_stop.wait(1.5)
 
     def _load_config(self) -> dict[str, Any]:
@@ -279,10 +343,18 @@ class LightingController:
                 "active_port": self._active_port,
                 "fps": round(self._fps, 1),
                 "error": self._error,
+                "permission_issue": self._permission_issue,
+                "paused_sleep": self._paused_sleep,
+                "calibrating": time.monotonic() < self._calibrating_until,
+                "letterbox": dict(self._letterbox),
                 "colors": list(self._last_colors),
                 "edge_counts": dict(self._edge_counts),
                 "telemetry": dict(self._telemetry),
                 "menubar": menubar_info,
+                "launch_at_login": {
+                    "enabled": is_launch_at_login_enabled(self._plist_path),
+                    "plist_path": str(self._plist_path),
+                },
             }
 
     def start(self) -> None:
@@ -291,6 +363,7 @@ class LightingController:
             self._start_locked()
             if self._menubar is not None:
                 self._menubar.sync(self._config["menubar_enabled"])
+        self._notify_listeners()
 
     def update_config(self, patch: dict[str, Any], restart_if_needed: bool = True) -> dict[str, Any]:
         """Update config, sync menu bar toggle, and restart worker when required."""
@@ -299,6 +372,8 @@ class LightingController:
             new_cfg = sanitize_config(patch, old)
             self._config = new_cfg
             self._save_config()
+            with self._state_lock:
+                self._edge_counts = self._compute_initial_counts()
 
             if self._menubar is not None and "menubar_enabled" in patch:
                 self._menubar.sync(new_cfg["menubar_enabled"])
@@ -308,6 +383,8 @@ class LightingController:
                 or old["port"] != new_cfg["port"]
                 or old["monitor"] != new_cfg["monitor"]
                 or old["leds"] != new_cfg["leds"]
+                or old["edge_mode"] != new_cfg["edge_mode"]
+                or old["custom_edges"] != new_cfg["custom_edges"]
                 or old["start"] != new_cfg["start"]
                 or old["direction"] != new_cfg["direction"]
                 or old["mirror"] != new_cfg["mirror"]
@@ -317,10 +394,59 @@ class LightingController:
             )
             if needs_restart:
                 self._start_locked()
-            return dict(self._config)
+            res = dict(self._config)
+        self._notify_listeners()
+        return res
+
+    def trigger_calibration(self, duration: float = 3.5) -> None:
+        """Flash LED #0 white and #1..4 cyan to verify physical corner & direction."""
+        dur = max(1.0, min(10.0, float(duration)))
+        cfg = self.get_config()
+        cal_colors = build_calibration_colors(cfg["leds"])
+        with self._state_lock:
+            self._calibrating_until = time.monotonic() + dur
+            self._last_colors = [[r, g, b] for r, g, b in cal_colors]
+        self._notify_listeners()
+
+        if cfg["mode"] == "off":
+            threading.Thread(
+                target=self._run_standalone_calibration,
+                args=(cal_colors, dur),
+                daemon=True,
+            ).start()
+
+    def _run_standalone_calibration(
+        self, cal_colors: list[tuple[int, int, int]], duration: float
+    ) -> None:
+        port = self._resolve_port(self.get_config()["port"])
+        if not port:
+            return
+        try:
+            with open_serial(port) as ser:
+                ser.write(INIT_FRAME)
+                ser.write(build_multi_color_frame(cal_colors))
+                ser.flush()
+                time.sleep(duration)
+                if self.get_config()["mode"] == "off":
+                    ser.write(build_off_frame())
+                    ser.flush()
+                    with self._state_lock:
+                        self._last_colors = [[0, 0, 0]] * len(cal_colors)
+                    self._notify_listeners()
+        except Exception:
+            pass
+
+    def set_login_item(self, enabled: bool, apply_launchctl: bool = True) -> bool:
+        """Enable or disable macOS LaunchAgent auto-start."""
+        res = set_launch_at_login(
+            enabled, plist_path=self._plist_path, apply_launchctl=apply_launchctl
+        )
+        self._notify_listeners()
+        return res
 
     def stop(self, turn_off_strip: bool = True) -> None:
-        """Stop worker, telemetry, menu bar companion, and optionally power off strip."""
+        """Stop worker, telemetry, SSE stream, menu bar companion, and optionally power off strip."""
+        self._shutdown_event.set()
         self._telemetry_stop.set()
         if self._menubar is not None:
             self._menubar.stop()
@@ -331,6 +457,7 @@ class LightingController:
             with self._state_lock:
                 self._fps = 0.0
                 self._last_colors = [[0, 0, 0]] * self._config["leds"]
+        self._notify_listeners()
 
     def _stop_worker_locked(self) -> None:
         self._generation += 1
@@ -356,7 +483,10 @@ class LightingController:
         cfg = dict(self._config)
         with self._state_lock:
             self._error = None
+            self._permission_issue = False
+            self._paused_sleep = False
             self._fps = 0.0
+            self._letterbox = {"top": 0, "bottom": 0}
 
         if cfg["mode"] == "off":
             self._send_off_once()
@@ -375,21 +505,72 @@ class LightingController:
         )
         self._worker.start()
 
-    def _set_error(self, message: str | None) -> None:
+    def _set_error(self, message: str | None, permission_issue: bool = False) -> None:
         with self._state_lock:
             self._error = message
+            self._permission_issue = permission_issue
             if message:
                 self._fps = 0.0
+        self._notify_listeners()
 
     def _publish_frame(
-        self, colors: list[tuple[int, int, int]], fps: float, counts: dict[str, int] | None = None
+        self,
+        colors: list[tuple[int, int, int]],
+        fps: float,
+        counts: dict[str, int] | None = None,
+        letterbox: tuple[int, int] | None = None,
     ) -> None:
         with self._state_lock:
             self._last_colors = [[r, g, b] for r, g, b in colors]
             self._fps = fps
             self._error = None
+            self._permission_issue = False
+            self._paused_sleep = False
             if counts is not None:
                 self._edge_counts = dict(counts)
+            if letterbox is not None:
+                self._letterbox = {"top": letterbox[0], "bottom": letterbox[1]}
+        self._notify_listeners()
+
+    def _wait_if_display_sleeping(self, ser: serial.Serial, gen: int, led_count: int) -> bool:
+        """Pause LEDs if macOS display is asleep/locked; returns True if it slept."""
+        cfg = self.get_config()
+        if not cfg["sleep_auto_off"] or not is_display_asleep_or_locked():
+            return False
+
+        ser.write(build_off_frame())
+        ser.flush()
+        with self._state_lock:
+            self._paused_sleep = True
+            self._fps = 0.0
+            self._last_colors = [[0, 0, 0]] * led_count
+        self._notify_listeners()
+
+        while gen == self._generation and not self._stop_event.is_set():
+            if not self.get_config()["sleep_auto_off"] or not is_display_asleep_or_locked():
+                break
+            self._stop_event.wait(1.0)
+
+        with self._state_lock:
+            self._paused_sleep = False
+        if gen == self._generation and not self._stop_event.is_set():
+            ser.write(INIT_FRAME)
+            ser.flush()
+        self._notify_listeners()
+        return True
+
+    def _maybe_send_calibration(
+        self, ser: serial.Serial, led_count: int, counts: dict[str, int] | None = None
+    ) -> bool:
+        with self._state_lock:
+            active = time.monotonic() < self._calibrating_until
+        if not active:
+            return False
+        cal_colors = build_calibration_colors(led_count)
+        ser.write(build_multi_color_frame(cal_colors))
+        ser.flush()
+        self._publish_frame(cal_colors, 0.0, counts)
+        return True
 
     def _run_worker(self, gen: int) -> None:
         while gen == self._generation and not self._stop_event.is_set():
@@ -446,6 +627,23 @@ class LightingController:
             monitor = monitors[mon_idx]
             width = int(monitor["width"])
             height = int(monitor["height"])
+            custom_edges = (
+                init_cfg["custom_edges"] if init_cfg["edge_mode"] == "custom" else None
+            )
+
+            first_frame = np.asarray(sct.grab(monitor))
+            if detect_black_capture(first_frame):
+                self._set_error(
+                    "Screen capture returned black frames. Grant Screen Recording permission in "
+                    "System Settings -> Privacy & Security -> Screen Recording (for LumaEdge, "
+                    "Python, or Terminal), then quit and reopen.",
+                    permission_issue=True,
+                )
+                return False
+
+            top_inset, bot_inset = (
+                detect_letterbox_insets(first_frame) if init_cfg["auto_letterbox"] else (0, 0)
+            )
             rects, counts = build_sampling_rects(
                 width,
                 height,
@@ -454,26 +652,73 @@ class LightingController:
                 leds=init_cfg["leds"],
                 start=init_cfg["start"],
                 direction=init_cfg["direction"],
+                custom_edges=custom_edges,
+                top_inset=top_inset,
+                bottom_inset=bot_inset,
             )
-
-            first_frame = np.asarray(sct.grab(monitor))
-            if detect_black_capture(first_frame):
-                self._set_error(
-                    "Screen capture returned black frames. Grant Screen Recording permission in "
-                    "System Settings -> Privacy & Security -> Screen Recording (for LumaEdge, "
-                    "Python, or Terminal), then quit and reopen."
-                )
-                return False
 
             previous: np.ndarray | None = None
             last_frame_at: float | None = None
+            last_sleep_check = 0.0
+            frame_counter = 0
+
             while gen == self._generation and not self._stop_event.is_set():
                 loop_started = time.monotonic()
                 cfg = self.get_config()
+
+                if (loop_started - last_sleep_check) >= 0.8:
+                    last_sleep_check = loop_started
+                    if self._wait_if_display_sleeping(ser, gen, cfg["leds"]):
+                        previous = None
+                        last_frame_at = None
+                        continue
+
+                if self._maybe_send_calibration(ser, cfg["leds"], counts):
+                    self._stop_event.wait(0.08)
+                    continue
+
                 frame = np.asarray(sct.grab(monitor))
+                frame_counter += 1
+
+                if frame_counter % 12 == 0:
+                    if cfg["auto_letterbox"]:
+                        new_top, new_bot = detect_letterbox_insets(frame)
+                        if abs(new_top - top_inset) >= 12 or abs(new_bot - bot_inset) >= 12:
+                            top_inset, bot_inset = new_top, new_bot
+                            rects, counts = build_sampling_rects(
+                                width,
+                                height,
+                                cfg["edge_thickness"],
+                                cfg["mirror"],
+                                leds=cfg["leds"],
+                                start=cfg["start"],
+                                direction=cfg["direction"],
+                                custom_edges=custom_edges,
+                                top_inset=top_inset,
+                                bottom_inset=bot_inset,
+                            )
+                    elif top_inset != 0 or bot_inset != 0:
+                        top_inset, bot_inset = 0, 0
+                        rects, counts = build_sampling_rects(
+                            width,
+                            height,
+                            cfg["edge_thickness"],
+                            cfg["mirror"],
+                            leds=cfg["leds"],
+                            start=cfg["start"],
+                            direction=cfg["direction"],
+                            custom_edges=custom_edges,
+                        )
+
                 current = sample_edge_colors(frame, rects)
                 previous = smooth_colors(current, previous, cfg["smooth"])
-                output_colors = colors_to_tuples(previous, cfg["brightness"])
+                tuned = apply_color_tuning(
+                    previous,
+                    gamma=cfg["gamma"],
+                    saturation=cfg["saturation"],
+                    black_threshold=cfg["black_threshold"],
+                )
+                output_colors = colors_to_tuples(tuned, cfg["brightness"])
                 output_colors = rotate_colors(output_colors, cfg["rotate"])
 
                 ser.write(build_multi_color_frame(output_colors))
@@ -482,7 +727,7 @@ class LightingController:
                 now = time.monotonic()
                 fps = 0.0 if last_frame_at is None else 1.0 / max(1e-4, now - last_frame_at)
                 last_frame_at = now
-                self._publish_frame(output_colors, fps, counts)
+                self._publish_frame(output_colors, fps, counts, (top_inset, bot_inset))
 
                 interval = 1.0 / max(5, cfg["fps"])
                 wait = interval - (time.monotonic() - loop_started)
@@ -493,26 +738,48 @@ class LightingController:
     def _loop_solid(self, ser: serial.Serial, gen: int) -> None:
         last_sent_rgb: tuple[int, int, int] | None = None
         last_sent_at = 0.0
+        last_sleep_check = 0.0
         while gen == self._generation and not self._stop_event.is_set():
-            cfg = self.get_config()
-            rgb = scale_rgb(tuple(cfg["color"]), cfg["brightness"])
             now = time.monotonic()
+            cfg = self.get_config()
+            if (now - last_sleep_check) >= 0.8:
+                last_sleep_check = now
+                if self._wait_if_display_sleeping(ser, gen, cfg["leds"]):
+                    last_sent_rgb = None
+                    continue
+
+            if self._maybe_send_calibration(ser, cfg["leds"]):
+                last_sent_rgb = None
+                self._stop_event.wait(0.08)
+                continue
+
+            rgb = scale_rgb(tuple(cfg["color"]), cfg["brightness"])
             if rgb != last_sent_rgb or (now - last_sent_at) >= 1.5:
                 colors = [rgb] * cfg["leds"]
                 ser.write(build_multi_color_frame(colors))
                 ser.flush()
                 last_sent_rgb = rgb
                 last_sent_at = now
-                counts = allocate_edge_leds(cfg["leds"], 1920, 1080)
-                self._publish_frame(colors, 0.0, counts)
+                self._publish_frame(colors, 0.0, self._compute_initial_counts())
             self._stop_event.wait(0.05)
 
     def _loop_breathing(self, ser: serial.Serial, gen: int) -> None:
         started_at = time.monotonic()
         last_frame_at: float | None = None
+        last_sleep_check = 0.0
         while gen == self._generation and not self._stop_event.is_set():
             loop_started = time.monotonic()
             cfg = self.get_config()
+            if (loop_started - last_sleep_check) >= 0.8:
+                last_sleep_check = loop_started
+                if self._wait_if_display_sleeping(ser, gen, cfg["leds"]):
+                    last_frame_at = None
+                    continue
+
+            if self._maybe_send_calibration(ser, cfg["leds"]):
+                self._stop_event.wait(0.08)
+                continue
+
             level = breathing_brightness(
                 loop_started - started_at,
                 cfg["breathing_period"],
@@ -527,8 +794,7 @@ class LightingController:
             now = time.monotonic()
             fps = 0.0 if last_frame_at is None else 1.0 / max(1e-4, now - last_frame_at)
             last_frame_at = now
-            counts = allocate_edge_leds(cfg["leds"], 1920, 1080)
-            self._publish_frame(colors, fps, counts)
+            self._publish_frame(colors, fps, self._compute_initial_counts())
 
             wait = max(0.0, 0.03 - (time.monotonic() - loop_started))
             if wait > 0:
@@ -537,9 +803,20 @@ class LightingController:
     def _loop_rainbow(self, ser: serial.Serial, gen: int) -> None:
         started_at = time.monotonic()
         last_frame_at: float | None = None
+        last_sleep_check = 0.0
         while gen == self._generation and not self._stop_event.is_set():
             loop_started = time.monotonic()
             cfg = self.get_config()
+            if (loop_started - last_sleep_check) >= 0.8:
+                last_sleep_check = loop_started
+                if self._wait_if_display_sleeping(ser, gen, cfg["leds"]):
+                    last_frame_at = None
+                    continue
+
+            if self._maybe_send_calibration(ser, cfg["leds"]):
+                self._stop_event.wait(0.08)
+                continue
+
             phase = ((loop_started - started_at) * cfg["rainbow_speed"]) % 1.0
             colors = compute_rainbow_colors(cfg["leds"], phase, cfg["brightness"])
             ser.write(build_multi_color_frame(colors))
@@ -548,8 +825,7 @@ class LightingController:
             now = time.monotonic()
             fps = 0.0 if last_frame_at is None else 1.0 / max(1e-4, now - last_frame_at)
             last_frame_at = now
-            counts = allocate_edge_leds(cfg["leds"], 1920, 1080)
-            self._publish_frame(colors, fps, counts)
+            self._publish_frame(colors, fps, self._compute_initial_counts())
 
             interval = 1.0 / max(5, cfg["fps"])
             wait = interval - (time.monotonic() - loop_started)
@@ -582,6 +858,31 @@ def make_handler(
             self.end_headers()
             self.wfile.write(payload)
 
+        def _handle_sse_stream(self) -> None:
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "keep-alive")
+            self.end_headers()
+
+            last_sent = 0.0
+            try:
+                while True:
+                    payload = json.dumps(controller.get_status())
+                    msg = f"event: status\ndata: {payload}\n\n".encode("utf-8")
+                    self.wfile.write(msg)
+                    self.wfile.flush()
+                    last_sent = time.monotonic()
+
+                    if not controller.wait_for_update(timeout=4.0):
+                        break
+                    # Cap SSE push rate to ~25 Hz to keep browser UI smooth
+                    elapsed = time.monotonic() - last_sent
+                    if elapsed < 0.04:
+                        time.sleep(0.04 - elapsed)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                return
+
         def do_GET(self) -> None:
             path = urlparse(self.path).path
             if path in ("/", "/index.html"):
@@ -596,6 +897,8 @@ def make_handler(
                 self._send_bytes(ICON_PNG_PATH.read_bytes(), "image/png")
             elif path == "/api/status":
                 self._send_json(controller.get_status())
+            elif path == "/api/stream":
+                self._handle_sse_stream()
             elif path == "/api/devices":
                 self._send_json(
                     {
@@ -629,6 +932,17 @@ def make_handler(
             elif path == "/api/restart":
                 controller.start()
                 self._send_json({"ok": True, "status": controller.get_status()})
+            elif path == "/api/test-leds":
+                duration = _clamp_float(data.get("duration", 3.5), 1.0, 10.0, 3.5)
+                controller.trigger_calibration(duration=duration)
+                self._send_json({"ok": True, "status": controller.get_status()})
+            elif path == "/api/login-item":
+                enabled = bool(data.get("enabled", False))
+                controller.set_login_item(enabled)
+                self._send_json({"ok": True, "status": controller.get_status()})
+            elif path == "/api/open-screen-recording":
+                opened = open_screen_recording_settings()
+                self._send_json({"ok": opened})
             elif path == "/api/quit":
                 self._send_json({"ok": True})
                 if on_quit is not None:

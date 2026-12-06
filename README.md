@@ -10,12 +10,15 @@ LumaEdge is a lightweight, native macOS screen-sync (Ambilight) studio and contr
 
 ## Features
 
-- **Screen Sync (Ambilight):** Real-time edge sampling (5–60 FPS) with exponential smoothing, adjustable edge depth, and multi-monitor selection.
-- **Custom Strip Geometry:** Configure LED count (`4–60`), start corner (`bottom-left`, `bottom-right`, `top-left`, `top-right`), direction (`CW` / `CCW`), corner offset, and L/R mirror.
-- **Live Telemetry:** Real-time macOS GPU utilization (Device / Renderer / Tiler / VRAM), Unified/Physical System RAM, and LumaEdge process RSS & CPU footprint.
-- **macOS Menu Bar Toggle:** Built-in menu bar companion (`LumaEdge` status item) that can be toggled ON/OFF live from the web UI.
+- **Screen Sync & Color Engine:** Real-time edge sampling (5–60 FPS) with configurable **Gamma**, **Saturation Boost**, **Black-Crush Cutoff**, exponential smoothing, and **Auto Letterbox Crop** for 21:9 widescreen movies.
+- **Flexible Strip Geometry:** Auto aspect-ratio split or **Custom Per-Edge Counts** (including 3-sided monitor setups with `Bottom = 0`), configurable start corner (`bottom-left`, `bottom-right`, `top-left`, `top-right`), `CW`/`CCW` direction, corner offset, L/R mirror, and a 1-click **`Test LED #0`** calibration flash.
+- **macOS Power & Integration:**
+  - **Auto-Off on Display Sleep / Screen Lock** with automatic resume on wake.
+  - **Launch at Login** toggle (`LaunchAgent` plist).
+  - **macOS Menu Bar Icon** toggle (`LumaEdge` status item).
+  - Direct shortcut to **System Settings → Screen Recording**.
+- **Live Telemetry & SSE Streaming:** Real-time Server-Sent Events UI stream with live Apple Silicon / Intel GPU utilization, Unified/Physical System RAM, and LumaEdge process RSS/CPU footprint.
 - **Standalone Effects & Presets:** Solid Color, Breathing, Rainbow Flow, and 1-click presets (*Cinema 24Hz*, *Gaming 60Hz*, *Warm Desk Glow*).
-- **Auto-Reconnect:** Automatically recovers after macOS sleep/wake or USB cable replug.
 
 ## Quick Install (macOS)
 
@@ -23,7 +26,7 @@ LumaEdge is a lightweight, native macOS screen-sync (Ambilight) studio and contr
 1. Unzip `LumaEdge-macOS.zip`.
 2. Double-click **`macos/Install.command`** *(if macOS Gatekeeper blocks it, **Right-click → Open**, or run `xattr -dr com.apple.quarantine .` in Terminal first)*.
 3. Open **LumaEdge** from `/Applications/LumaEdge.app` or **Spotlight** (`Cmd + Space`).
-4. On first use of **Screen Sync**, allow **Screen Recording** in **System Settings → Privacy & Security → Screen Recording**, then click **Quit App** in the web UI and reopen **LumaEdge**.
+4. On first use of **Screen Sync**, click **Open Screen Recording Settings** in the UI (or go to **System Settings → Privacy & Security → Screen Recording**), enable **LumaEdge**, then click **Quit App** and reopen **LumaEdge**.
 
 To uninstall later, run **`macos/Uninstall.command`**.
 

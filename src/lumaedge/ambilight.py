@@ -1,10 +1,10 @@
-"""Screen-edge sampling, layout geometry, and color math for LumaEdge."""
+"""Screen-edge sampling, letterbox detection, color grading, and layout math."""
 
 from __future__ import annotations
 
 import colorsys
 import math
-from typing import Sequence
+from typing import Mapping, Sequence
 
 import mss
 import numpy as np
@@ -61,9 +61,32 @@ def allocate_edge_leds(total_leds: int, width: int, height: int) -> dict[str, in
     return {"right": right, "top": top, "left": left, "bottom": bottom}
 
 
-def _segment_bounds(length: int, count: int, index: int) -> tuple[int, int]:
-    start = max(0, min(int(round(index * length / count)), length - 1))
-    end = max(start + 1, min(int(round((index + 1) * length / count)), length))
+def normalize_custom_edges(
+    custom_edges: Mapping[str, object] | None, fallback_total: int = 50
+) -> dict[str, int]:
+    """Validate per-edge LED counts (allows 0 on any edge, total 4..MAX_ACTIVE_LEDS)."""
+    if not isinstance(custom_edges, Mapping):
+        return allocate_edge_leds(fallback_total, 1920, 1080)
+
+    counts: dict[str, int] = {}
+    for side in ("right", "top", "left", "bottom"):
+        try:
+            val = int(custom_edges.get(side, 0))  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            val = 0
+        counts[side] = max(0, min(MAX_ACTIVE_LEDS, val))
+
+    total = sum(counts.values())
+    if total < 4 or total > MAX_ACTIVE_LEDS:
+        return allocate_edge_leds(fallback_total, 1920, 1080)
+    return counts
+
+
+def _segment_bounds(length: int, count: int, index: int, offset: int = 0) -> tuple[int, int]:
+    start = offset + max(0, min(int(round(index * length / count)), length - 1))
+    end = offset + max(
+        (start - offset) + 1, min(int(round((index + 1) * length / count)), length)
+    )
     return start, end
 
 
@@ -80,27 +103,43 @@ def build_sampling_rects(
     leds: int = MAX_ACTIVE_LEDS,
     start: str = "bottom-right",
     direction: str = "ccw",
+    custom_edges: Mapping[str, int] | None = None,
+    top_inset: int = 0,
+    bottom_inset: int = 0,
 ) -> tuple[list[Rect], dict[str, int]]:
-    """Generate screen-edge sampling rectangles matching strip start corner & direction."""
-    counts = allocate_edge_leds(leds, width, height)
+    """Generate screen-edge sampling rectangles for automatic or custom edge LED counts."""
+    counts = (
+        normalize_custom_edges(custom_edges, leds)
+        if custom_edges is not None
+        else allocate_edge_leds(leds, width, height)
+    )
     thickness = min(max(1, int(round(min(width, height) * edge_thickness))), width, height)
+
+    top_inset = max(0, min(top_inset, height // 3))
+    bottom_inset = max(0, min(bottom_inset, height // 3))
+    active_h = max(thickness * 2, height - top_inset - bottom_inset)
+    top_y0 = top_inset
+    top_y1 = min(height, top_y0 + thickness)
+    bot_y1 = height - bottom_inset
+    bot_y0 = max(0, bot_y1 - thickness)
+
     rects: list[Rect] = []
 
     for i in range(counts["right"]):
-        y0, y1 = _segment_bounds(height, counts["right"], i)
-        rects.append((width - thickness, height - y1, width, height - y0))
+        y0, y1 = _segment_bounds(active_h, counts["right"], i, offset=top_inset)
+        rects.append((width - thickness, top_inset + (bot_y1 - y1), width, top_inset + (bot_y1 - y0)))
 
     for i in range(counts["top"]):
         x0, x1 = _segment_bounds(width, counts["top"], i)
-        rects.append((width - x1, 0, width - x0, thickness))
+        rects.append((width - x1, top_y0, width - x0, top_y1))
 
     for i in range(counts["left"]):
-        y0, y1 = _segment_bounds(height, counts["left"], i)
+        y0, y1 = _segment_bounds(active_h, counts["left"], i, offset=top_inset)
         rects.append((0, y0, thickness, y1))
 
     for i in range(counts["bottom"]):
         x0, x1 = _segment_bounds(width, counts["bottom"], i)
-        rects.append((x0, height - thickness, x1, height))
+        rects.append((x0, bot_y0, x1, bot_y1))
 
     if mirror:
         rects = [_mirror_rect(rect, width) for rect in rects]
@@ -131,6 +170,40 @@ def detect_black_capture(image_bgra: np.ndarray) -> bool:
     return bool(image_bgra[:, :, :3].max() < 5)
 
 
+def detect_letterbox_insets(
+    image_bgra: np.ndarray,
+    max_crop_ratio: float = 0.22,
+    luma_threshold: int = 16,
+) -> tuple[int, int]:
+    """Detect widescreen letterbox black bars at top and bottom of the frame."""
+    if image_bgra.ndim != 3 or image_bgra.shape[0] < 40 or image_bgra.shape[1] < 40:
+        return 0, 0
+
+    h, w = image_bgra.shape[:2]
+    band = image_bgra[::4, w // 4 : (3 * w) // 4 : 8, :3]
+    # Center brightness check so completely dark frames don't falsely report letterbox bars
+    mid_start = band.shape[0] // 3
+    mid_end = (2 * band.shape[0]) // 3
+    if band[mid_start:mid_end].max() <= luma_threshold:
+        return 0, 0
+
+    row_peaks = band.max(axis=(1, 2))
+    max_rows = int(band.shape[0] * max_crop_ratio)
+    min_rows = max(2, int(band.shape[0] * 0.02))
+
+    top_rows = 0
+    while top_rows < max_rows and row_peaks[top_rows] <= luma_threshold:
+        top_rows += 1
+
+    bot_rows = 0
+    while bot_rows < max_rows and row_peaks[-(bot_rows + 1)] <= luma_threshold:
+        bot_rows += 1
+
+    top_inset = top_rows * 4 if top_rows >= min_rows else 0
+    bottom_inset = bot_rows * 4 if bot_rows >= min_rows else 0
+    return top_inset, bottom_inset
+
+
 def sample_edge_colors(image_bgra: np.ndarray, rects: Sequence[Rect]) -> np.ndarray:
     """Average BGRA pixel regions into an (N, 3) float32 RGB array."""
     colors = np.zeros((len(rects), 3), dtype=np.float32)
@@ -150,6 +223,34 @@ def smooth_colors(
     if previous is None or previous.shape != current.shape:
         return current.astype(np.float32, copy=True)
     return smooth * current + (1.0 - smooth) * previous
+
+
+def apply_color_tuning(
+    colors: np.ndarray,
+    gamma: float = 2.2,
+    saturation: float = 1.25,
+    black_threshold: int = 8,
+) -> np.ndarray:
+    """Apply black-crush threshold, saturation boost, and gamma curve to RGB floats."""
+    if colors.size == 0:
+        return colors
+
+    out = np.clip(colors, 0.0, 255.0).astype(np.float32)
+    if black_threshold > 0:
+        dark_mask = out.max(axis=1) < float(black_threshold)
+        out[dark_mask] = 0.0
+
+    norm = out / 255.0
+    if abs(saturation - 1.0) > 1e-3:
+        luma = (
+            0.2126 * norm[:, 0:1] + 0.7152 * norm[:, 1:2] + 0.0722 * norm[:, 2:3]
+        )
+        norm = np.clip(luma + saturation * (norm - luma), 0.0, 1.0)
+
+    if abs(gamma - 1.0) > 1e-3:
+        norm = np.power(norm, gamma)
+
+    return norm * 255.0
 
 
 def colors_to_tuples(colors: np.ndarray, brightness: float) -> list[tuple[int, int, int]]:
@@ -191,3 +292,16 @@ def compute_rainbow_colors(leds: int, phase: float, brightness: float) -> list[t
         r_f, g_f, b_f = colorsys.hsv_to_rgb(hue, 1.0, brightness)
         out.append((int(r_f * 255), int(g_f * 255), int(b_f * 255)))
     return out
+
+
+def build_calibration_colors(leds: int) -> list[tuple[int, int, int]]:
+    """Generate LED #0 + direction marker pattern (white #0, cyan #1..4, dim indigo rest)."""
+    colors: list[tuple[int, int, int]] = []
+    for idx in range(leds):
+        if idx == 0:
+            colors.append((255, 255, 255))
+        elif 1 <= idx <= 4:
+            colors.append((0, 220, 255))
+        else:
+            colors.append((18, 22, 55))
+    return colors
