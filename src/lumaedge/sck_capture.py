@@ -25,7 +25,22 @@ except Exception:
 
 _CV = None
 _CV_INIT = False
+_LIB_DISPATCH = None
 _BGRA_FOURCC = 0x42475241  # kCVPixelFormatType_32BGRA
+
+
+def _create_serial_queue(label: bytes) -> Any:
+    """Create a GCD serial dispatch queue wrapped as an ObjC object for PyObjC."""
+    global _LIB_DISPATCH
+    if _LIB_DISPATCH is None:
+        lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+        lib.dispatch_queue_create.argtypes = [ctypes.c_char_p, ctypes.c_void_p]
+        lib.dispatch_queue_create.restype = ctypes.c_void_p
+        _LIB_DISPATCH = lib
+    ptr = _LIB_DISPATCH.dispatch_queue_create(label, None)
+    if not ptr:
+        raise RuntimeError("dispatch_queue_create failed")
+    return objc.objc_object(c_void_p=ptr)
 
 
 def _get_corevideo() -> ctypes.CDLL | None:
@@ -55,7 +70,13 @@ def _get_corevideo() -> ctypes.CDLL | None:
 
 if SCK_AVAILABLE:
 
-    class _SCKOutputDelegate(Foundation.NSObject):
+    class _SCKOutputDelegate(
+        Foundation.NSObject,
+        protocols=[
+            objc.protocolNamed("SCStreamOutput"),
+            objc.protocolNamed("SCStreamDelegate"),
+        ],
+    ):
         session: Any = objc.ivar()
 
         def initWithSession_(self, session: Any) -> Any:
@@ -178,7 +199,7 @@ class SCKCaptureSession:
         stream = SCK.SCStream.alloc().initWithFilter_configuration_delegate_(
             sc_filter, cfg, delegate
         )
-        queue = objc.dispatch_queue_create(b"org.aiedtech.lumaedge.sck", None)
+        queue = _create_serial_queue(b"org.aiedtech.lumaedge.sck")
 
         if self._capture_video:
             ok, err = stream.addStreamOutput_type_sampleHandlerQueue_error_(

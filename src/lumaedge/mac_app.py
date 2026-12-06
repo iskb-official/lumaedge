@@ -47,7 +47,13 @@ class InProcessMenuBarAdapter:
         }
 
 
-class LumaEdgeAppDelegate(AppKit.NSObject):
+class LumaEdgeAppDelegate(
+    AppKit.NSObject,
+    protocols=[
+        objc.protocolNamed("WKNavigationDelegate"),
+        objc.protocolNamed("WKUIDelegate"),
+    ],
+):
     """Cocoa application delegate managing the native window, WKWebView, and menu bar."""
 
     controller: LightingController = objc.ivar()
