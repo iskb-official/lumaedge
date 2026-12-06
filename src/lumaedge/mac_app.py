@@ -49,10 +49,7 @@ class InProcessMenuBarAdapter:
 
 class LumaEdgeAppDelegate(
     AppKit.NSObject,
-    protocols=[
-        objc.protocolNamed("WKNavigationDelegate"),
-        objc.protocolNamed("WKUIDelegate"),
-    ],
+    protocols=[objc.protocolNamed("WKUIDelegate")],
 ):
     """Cocoa application delegate managing the native window, WKWebView, and menu bar."""
 
@@ -127,19 +124,7 @@ class LumaEdgeAppDelegate(
         self.quitApp_(None)
         return True
 
-    # WKNavigationDelegate & WKUIDelegate
-    def webView_decidePolicyForNavigationAction_decisionHandler_(
-        self, _webview: Any, action: Any, handler: Any
-    ) -> None:
-        url = action.request().URL()
-        url_str = str(url.absoluteString()) if url is not None else ""
-        if url_str.startswith(self.base_url) or url_str == "about:blank":
-            handler(WebKit.WKNavigationActionPolicyAllow)
-            return
-        if url is not None:
-            AppKit.NSWorkspace.sharedWorkspace().openURL_(url)
-        handler(WebKit.WKNavigationActionPolicyCancel)
-
+    # WKUIDelegate (handles target="_blank" external links safely without ObjC block callbacks)
     def webView_createWebViewWithConfiguration_forNavigationAction_windowFeatures_(
         self, _webview: Any, _config: Any, action: Any, _features: Any
     ) -> Any:
@@ -279,7 +264,6 @@ class LumaEdgeAppDelegate(
         self.webview.setAutoresizingMask_(
             AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable
         )
-        self.webview.setNavigationDelegate_(self)
         self.webview.setUIDelegate_(self)
         self.webview.setValue_forKey_(False, "drawsBackground")
 

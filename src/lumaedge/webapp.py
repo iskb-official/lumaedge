@@ -1238,6 +1238,13 @@ def make_handler(
                 if not granted:
                     open_screen_recording_settings()
                 self._send_json({"ok": True, "granted": granted})
+            elif path == "/api/open-url":
+                target = str(data.get("url", ""))
+                if target.startswith(("https://", "http://", "mailto:")):
+                    webbrowser.open(target)
+                    self._send_json({"ok": True})
+                else:
+                    self._send_json({"error": "Invalid URL scheme"}, HTTPStatus.BAD_REQUEST)
             elif path == "/api/show-window":
                 if on_show_window is not None:
                     on_show_window()

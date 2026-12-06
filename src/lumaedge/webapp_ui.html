@@ -538,8 +538,8 @@
     </div>
 
     <footer>
-      <span>LumaEdge v1.0.0 · Developed by <strong>Md Shakib Hasan</strong> · <a href="mailto:shakib@mails.ccnu.edu.cn">shakib@mails.ccnu.edu.cn</a></span>
-      <span><a href="https://www.aiedtech.org" target="_blank" rel="noopener noreferrer">www.aiedtech.org</a></span>
+      <span>LumaEdge v1.0.0 · Developed by <strong>Md Shakib Hasan</strong> · <a href="mailto:shakib@mails.ccnu.edu.cn" class="ext-link">shakib@mails.ccnu.edu.cn</a></span>
+      <span><a href="https://www.aiedtech.org" target="_blank" rel="noopener noreferrer" class="ext-link">www.aiedtech.org</a></span>
     </footer>
   </div>
 
@@ -560,8 +560,8 @@
         M.S. Candidate in Computer Technology, Faculty of Artificial Intelligence in Education,
         Central China Normal University (CCNU), Wuhan · Lead Researcher at the AIEDTech Research Forum.<br />
         Research spans Neuro-Symbolic AI in Education, Explainable AI (XAI), and AI-driven IoT / embedded systems.<br /><br />
-        <strong>Website:</strong> <a href="https://www.aiedtech.org" target="_blank" rel="noopener noreferrer">https://www.aiedtech.org</a><br />
-        <strong>Email:</strong> <a href="mailto:shakib@mails.ccnu.edu.cn">shakib@mails.ccnu.edu.cn</a>
+        <strong>Website:</strong> <a href="https://www.aiedtech.org" target="_blank" rel="noopener noreferrer" class="ext-link">https://www.aiedtech.org</a><br />
+        <strong>Email:</strong> <a href="mailto:shakib@mails.ccnu.edu.cn" class="ext-link">shakib@mails.ccnu.edu.cn</a>
       </div>
       <p style="font-size:12px;color:var(--muted);margin-top:14px;">
         Licensed under MIT. Built for Artery AT32 USB CDC ARGB controllers (0x2E3C:0x5740) with protocol foundations from zanescope/ansnake.
@@ -969,6 +969,12 @@
       el("closeAboutBtn").addEventListener("click", () => el("aboutModal").classList.remove("open"));
       el("aboutModal").addEventListener("click", (e) => {
         if (e.target === el("aboutModal")) el("aboutModal").classList.remove("open");
+      });
+      document.querySelectorAll(".ext-link").forEach((link) => {
+        link.addEventListener("click", (e) => {
+          e.preventDefault();
+          postJson("/api/open-url", { url: link.getAttribute("href") });
+        });
       });
 
       el("quitBtn").addEventListener("click", async () => {
