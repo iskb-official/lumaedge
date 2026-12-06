@@ -22,15 +22,20 @@ LumaEdge is a lightweight, native macOS screen-sync (Ambilight) studio and contr
 
 ## Quick Install (macOS)
 
-### Option 1: One-Click Installer (Recommended)
-1. Unzip `LumaEdge-macOS.zip`.
-2. Double-click **`macos/Install.command`** *(if macOS Gatekeeper blocks it, **Right-click → Open**, or run `xattr -dr com.apple.quarantine .` in Terminal first)*.
-3. Open **LumaEdge** from `/Applications/LumaEdge.app` or **Spotlight** (`Cmd + Space`).
+### Option 1: Direct Drag-and-Drop DMG (Apple Silicon M1/M2/M3/M4 — Recommended)
+1. Open **`LumaEdge-1.0.0-arm64.dmg`**.
+2. Drag **`LumaEdge.app`** into the **`Applications`** folder (no Python installation required).
+3. Launch **LumaEdge** from `/Applications` or **Spotlight** (`Cmd + Space`). *(If macOS says the app is from an unidentified developer, **Right-click → Open** once, or run `xattr -dr com.apple.quarantine "/Applications/LumaEdge.app"`.)*
 4. On first use of **Screen Sync**, click **Open Screen Recording Settings** in the UI (or go to **System Settings → Privacy & Security → Screen Recording**), enable **LumaEdge**, then click **Quit App** and reopen **LumaEdge**.
 
-To uninstall later, run **`macos/Uninstall.command`**.
+### Option 2: Source Installer (Apple Silicon & Intel Macs)
+1. Unzip `LumaEdge-macOS.zip`.
+2. Double-click **`macos/Install.command`** *(if macOS Gatekeeper blocks it, **Right-click → Open**, or run `xattr -dr com.apple.quarantine .` in Terminal first)*.
+3. Launch **LumaEdge** from `/Applications/LumaEdge.app` or **Spotlight** (`Cmd + Space`).
 
-### Option 2: Install via `pipx` / `pip`
+To uninstall later, drag `LumaEdge.app` to Trash (or run **`macos/Uninstall.command`**).
+
+### Option 3: Install via `pipx` / `pip`
 Requires Python 3.10+:
 
 ```zsh

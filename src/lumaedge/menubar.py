@@ -17,7 +17,19 @@ try:
 except ModuleNotFoundError:
     raise SystemExit("rumps is required for the macOS menu bar icon: pip install rumps")
 
-ICON_PATH = Path(__file__).with_name("icon.png")
+def _resolve_icon_path() -> Path:
+    direct = Path(__file__).with_name("icon.png")
+    if direct.exists():
+        return direct
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidate = Path(meipass) / "lumaedge" / "icon.png"
+        if candidate.exists():
+            return candidate
+    return direct
+
+
+ICON_PATH = _resolve_icon_path()
 
 
 def _http_json(url: str, payload: dict[str, Any] | None = None, timeout: float = 0.8) -> dict[str, Any]:

@@ -78,14 +78,20 @@ osacompile -o "$APP_BUNDLE" "$TMP_SCPT"
 rm -f "$TMP_SCPT"
 
 if [ -f "$PROJECT_DIR/assets/lumaedge.icns" ]; then
+  rm -f "$APP_BUNDLE/Contents/Resources/Assets.car"
   cp "$PROJECT_DIR/assets/lumaedge.icns" "$APP_BUNDLE/Contents/Resources/applet.icns"
 fi
 
 PLIST="$APP_BUNDLE/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Delete :CFBundleIconName" "$PLIST" 2>/dev/null || true
+/usr/libexec/PlistBuddy -c "Set :CFBundleIconFile applet.icns" "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string applet.icns" "$PLIST"
 /usr/libexec/PlistBuddy -c "Set :CFBundleName LumaEdge" "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleName string LumaEdge" "$PLIST"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier org.aiedtech.lumaedge" "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string org.aiedtech.lumaedge" "$PLIST"
 /usr/libexec/PlistBuddy -c "Set :LSUIElement true" "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :LSUIElement bool true" "$PLIST"
 /usr/libexec/PlistBuddy -c "Set :NSScreenCaptureUsageDescription LumaEdge captures screen edges to sync your ARGB LED strip." "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :NSScreenCaptureUsageDescription string LumaEdge captures screen edges to sync your ARGB LED strip." "$PLIST"
+
+touch "$APP_BUNDLE"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP_BUNDLE" >/dev/null 2>&1 || true
 
 echo ""
 echo "Done! You can now:"

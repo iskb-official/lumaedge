@@ -12,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -58,8 +59,20 @@ from .system_mac import (
 )
 from .telemetry import collect_telemetry
 
-UI_HTML_PATH = Path(__file__).with_name("webapp_ui.html")
-ICON_PNG_PATH = Path(__file__).with_name("icon.png")
+def _resource_path(filename: str) -> Path:
+    direct = Path(__file__).with_name(filename)
+    if direct.exists():
+        return direct
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidate = Path(meipass) / "lumaedge" / filename
+        if candidate.exists():
+            return candidate
+    return direct
+
+
+UI_HTML_PATH = _resource_path("webapp_ui.html")
+ICON_PNG_PATH = _resource_path("icon.png")
 APP_SUPPORT_DIR = Path.home() / "Library" / "Application Support" / "LumaEdge"
 DEFAULT_CONFIG_PATH = APP_SUPPORT_DIR / "config.json"
 
@@ -176,6 +189,18 @@ def sanitize_config(raw: dict[str, Any], base: dict[str, Any] | None = None) -> 
     return cfg
 
 
+def _has_rumps() -> bool:
+    if sys.platform != "darwin":
+        return False
+    if importlib.util.find_spec("rumps") is not None:
+        return True
+    try:
+        import rumps  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
 class MenuBarManager:
     """Manage the optional macOS rumps menu bar subprocess."""
 
@@ -184,7 +209,7 @@ class MenuBarManager:
         self._port = port
         self._proc: subprocess.Popen[bytes] | None = None
         self._lock = threading.Lock()
-        self.available = sys.platform == "darwin" and importlib.util.find_spec("rumps") is not None
+        self.available = _has_rumps()
 
     def set_endpoint(self, host: str, port: int) -> None:
         self._host = host
@@ -197,8 +222,17 @@ class MenuBarManager:
             running = self._proc is not None and self._proc.poll() is None
             if enabled and not running:
                 try:
-                    self._proc = subprocess.Popen(
-                        [
+                    if getattr(sys, "frozen", False):
+                        cmd = [
+                            sys.executable,
+                            "--menubar-worker",
+                            "--host",
+                            self._host,
+                            "--http-port",
+                            str(self._port),
+                        ]
+                    else:
+                        cmd = [
                             sys.executable,
                             "-m",
                             "lumaedge.menubar",
@@ -206,7 +240,9 @@ class MenuBarManager:
                             self._host,
                             "--http-port",
                             str(self._port),
-                        ],
+                        ]
+                    self._proc = subprocess.Popen(
+                        cmd,
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,
                     )
@@ -959,11 +995,32 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--http-port", type=int, default=8765, help="HTTP port (default 8765)")
     parser.add_argument("--no-browser", action="store_true", help="Do not auto-open browser")
     parser.add_argument("--no-menubar", action="store_true", help="Disable macOS menu bar helper")
+    parser.add_argument("--menubar-worker", action="store_true", help=argparse.SUPPRESS)
     return parser.parse_args()
+
+
+def _is_already_running(url: str) -> bool:
+    try:
+        with urllib.request.urlopen(f"{url}/api/status", timeout=0.5) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
 
 
 def main() -> None:
     args = parse_args()
+    if args.menubar_worker:
+        from .menubar import LumaEdgeMenuBar
+
+        LumaEdgeMenuBar(f"http://{args.host}:{args.http_port}").run()
+        return
+
+    url = f"http://{args.host}:{args.http_port}"
+    if _is_already_running(url):
+        if not args.no_browser:
+            webbrowser.open(url)
+        return
+
     menubar = None if args.no_menubar else MenuBarManager(args.host, args.http_port)
     controller = LightingController(menubar=menubar)
     server_ref: list[ThreadingHTTPServer] = []
@@ -976,6 +1033,10 @@ def main() -> None:
     try:
         server = ThreadingHTTPServer((args.host, args.http_port), handler)
     except OSError as exc:
+        if _is_already_running(url):
+            if not args.no_browser:
+                webbrowser.open(url)
+            return
         sys.exit(f"Failed to bind http://{args.host}:{args.http_port}: {exc}")
 
     server_ref.append(server)

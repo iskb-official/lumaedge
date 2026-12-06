@@ -116,9 +116,13 @@ def set_launch_at_login(
 
     if enabled:
         py_bin = python_executable or sys.executable
+        if getattr(sys, "frozen", False) and python_executable is None:
+            prog_args = [py_bin, "--no-browser"]
+        else:
+            prog_args = [py_bin, "-m", "lumaedge.webapp", "--no-browser"]
         plist_data = {
             "Label": LAUNCH_AGENT_LABEL,
-            "ProgramArguments": [py_bin, "-m", "lumaedge.webapp", "--no-browser"],
+            "ProgramArguments": prog_args,
             "RunAtLoad": True,
             "KeepAlive": False,
             "StandardOutPath": str(LOG_PATH),
