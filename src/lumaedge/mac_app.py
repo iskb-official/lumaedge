@@ -47,6 +47,107 @@ class InProcessMenuBarAdapter:
         }
 
 
+class _DragRegionsBridge(
+    AppKit.NSObject,
+    protocols=[objc.protocolNamed("WKScriptMessageHandler")],
+):
+    """Receives live interactive/drag element rects from WKWebView."""
+
+    target_window: Any = objc.ivar()
+
+    def initWithWindow_(self, window: Any) -> Any:
+        self = objc.super(_DragRegionsBridge, self).init()
+        if self is None:
+            return None
+        self.target_window = window
+        return self
+
+    def userContentController_didReceiveScriptMessage_(
+        self, _controller: Any, message: Any
+    ) -> None:
+        try:
+            win = self.target_window
+            if win is not None and message is not None:
+                win.updateDragRegions_(message.body())
+        except Exception:
+            pass
+
+
+class _LumaEdgeWindow(AppKit.NSWindow):
+    """Borderless-titlebar NSWindow supporting native dragging across WKWebView."""
+
+    def initWithContentRect_styleMask_backing_defer_(
+        self, rect: Any, style: int, backing: int, defer: bool
+    ) -> Any:
+        self = objc.super(
+            _LumaEdgeWindow, self
+        ).initWithContentRect_styleMask_backing_defer_(rect, style, backing, defer)
+        if self is None:
+            return None
+        self._drag_rects: list[tuple[float, float, float, float]] = []
+        self._no_drag_rects: list[tuple[float, float, float, float]] = []
+        self._modal_open = False
+        return self
+
+    def updateDragRegions_(self, body: Any) -> None:
+        try:
+            drag_list = []
+            for r in body.get("drag", []) or []:
+                drag_list.append(
+                    (float(r[0]), float(r[1]), float(r[2]), float(r[3]))
+                )
+            no_drag_list = []
+            for r in body.get("noDrag", []) or []:
+                no_drag_list.append(
+                    (float(r[0]), float(r[1]), float(r[2]), float(r[3]))
+                )
+            self._drag_rects = drag_list
+            self._no_drag_rects = no_drag_list
+            self._modal_open = bool(body.get("modalOpen", False))
+        except Exception:
+            pass
+
+    def _should_drag_at(self, vx: float, vy: float, width: float, height: float) -> bool:
+        # Leave window border resize zone, traffic lights, and modal overlays to AppKit/WebKit
+        if vx < 6.0 or vx > width - 6.0 or vy < 6.0 or vy > height - 6.0:
+            return False
+        if vx <= 88.0 and vy <= 38.0:
+            return False
+        if self._modal_open:
+            return False
+        for x1, y1, x2, y2 in self._no_drag_rects:
+            if x1 <= vx <= x2 and y1 <= vy <= y2:
+                return False
+        if self._drag_rects:
+            for x1, y1, x2, y2 in self._drag_rects:
+                if x1 <= vx <= x2 and y1 <= vy <= y2:
+                    return True
+            return False
+        return (vy <= 52.0 and vx < width - 330.0) or (vx <= 228.0 and vy <= 105.0)
+
+    def sendEvent_(self, event: Any) -> None:
+        try:
+            if (
+                event is not None
+                and event.type() == AppKit.NSEventTypeLeftMouseDown
+                and event.clickCount() == 1
+            ):
+                cv = self.contentView()
+                if cv is not None:
+                    bounds = cv.bounds()
+                    width = float(bounds.size.width)
+                    height = float(bounds.size.height)
+                    loc = event.locationInWindow()
+                    vx = float(loc.x)
+                    vy = float(height - loc.y)
+                    if self._should_drag_at(vx, vy, width, height):
+                        self.performWindowDragWithEvent_(event)
+                        return
+        except Exception:
+            pass
+        objc.super(_LumaEdgeWindow, self).sendEvent_(event)
+
+
 class LumaEdgeAppDelegate(
     AppKit.NSObject,
     protocols=[objc.protocolNamed("WKUIDelegate")],
@@ -60,6 +161,7 @@ class LumaEdgeAppDelegate(
 
     window: AppKit.NSWindow = objc.ivar()
     webview: WebKit.WKWebView = objc.ivar()
+    drag_bridge: Any = objc.ivar()
     status_item: Any = objc.ivar()
     status_menu_info: Any = objc.ivar()
     mode_items: dict[str, Any] = objc.ivar()
@@ -106,6 +208,14 @@ class LumaEdgeAppDelegate(
         if self.timer is not None:
             self.timer.invalidate()
             self.timer = None
+        try:
+            if self.webview is not None:
+                self.webview.configuration().userContentController().removeScriptMessageHandlerForName_("dragRegions")
+            if self.drag_bridge is not None:
+                self.drag_bridge.target_window = None
+                self.drag_bridge = None
+        except Exception:
+            pass
         try:
             self.server.shutdown()
             self.server.server_close()
@@ -242,7 +352,7 @@ class LumaEdgeAppDelegate(
             | AppKit.NSWindowStyleMaskFullSizeContentView
         )
         rect = Foundation.NSMakeRect(0, 0, 1140, 748)
-        self.window = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
+        self.window = _LumaEdgeWindow.alloc().initWithContentRect_styleMask_backing_defer_(
             rect, style, AppKit.NSBackingStoreBuffered, False
         )
         self.window.setTitle_("LumaEdge")
@@ -269,6 +379,10 @@ class LumaEdgeAppDelegate(
         fx_view.setState_(AppKit.NSVisualEffectStateActive)
 
         cfg = WebKit.WKWebViewConfiguration.alloc().init()
+        self.drag_bridge = _DragRegionsBridge.alloc().initWithWindow_(self.window)
+        cfg.userContentController().addScriptMessageHandler_name_(
+            self.drag_bridge, "dragRegions"
+        )
         self.webview = WebKit.WKWebView.alloc().initWithFrame_configuration_(bounds, cfg)
         self.webview.setAutoresizingMask_(
             AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable

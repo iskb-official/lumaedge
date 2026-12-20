@@ -43,6 +43,17 @@
     * {
       box-sizing: border-box;
       -webkit-tap-highlight-color: transparent;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+
+    img {
+      -webkit-user-drag: none;
+    }
+
+    input, select, textarea {
+      -webkit-user-select: text;
+      user-select: text;
     }
 
     html, body {
@@ -56,6 +67,7 @@
       color: var(--text);
       background: transparent;
       -webkit-font-smoothing: antialiased;
+      -webkit-user-select: none;
       user-select: none;
     }
 
@@ -1051,7 +1063,7 @@
         <img src="/icon.png" alt="LumaEdge" />
         <div>
           <div class="brand-title">LumaEdge</div>
-          <div class="brand-ver">v1.2.0 · macOS</div>
+          <div class="brand-ver">v1.2.1 · macOS</div>
         </div>
       </div>
 
@@ -1623,7 +1635,7 @@
   <div class="modal-backdrop" id="aboutModal">
     <div class="modal">
       <img class="modal-icon" src="/icon.png" alt="LumaEdge" />
-      <h2>LumaEdge v1.2.0</h2>
+      <h2>LumaEdge v1.2.1</h2>
       <div class="modal-sub">Precision Screen-Sync &amp; Ambient ARGB Control for macOS</div>
       <div class="dev-box">
         <strong>Developer: Md Shakib Hasan</strong><br />
@@ -1686,6 +1698,38 @@
       el("systemView").classList.toggle("hidden", !isSystem);
       el("studioView").classList.toggle("hidden", currentView !== "studio");
       el("layoutView").classList.toggle("hidden", currentView !== "layout");
+      requestAnimationFrame(reportDragRegions);
+    }
+
+    let dragSyncScheduled = false;
+    function scheduleDragSync() {
+      if (dragSyncScheduled) return;
+      dragSyncScheduled = true;
+      requestAnimationFrame(() => {
+        dragSyncScheduled = false;
+        reportDragRegions();
+      });
+    }
+
+    function reportDragRegions() {
+      const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.dragRegions;
+      if (!handler) return;
+      const toRect = (r) => [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)];
+      const drag = [];
+      document.querySelectorAll(".traffic-clearance, .sidebar-brand, .sidebar-spacer, .toolbar, .section-head").forEach((node) => {
+        const r = node.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) drag.push(toRect(r));
+      });
+      const noDrag = [];
+      document.querySelectorAll("button, a, input, select, label, .switch, .swatch").forEach((node) => {
+        const r = node.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) noDrag.push(toRect(r));
+      });
+      handler.postMessage({
+        drag,
+        noDrag,
+        modalOpen: el("aboutModal").classList.contains("open"),
+      });
     }
 
     function updateRangeFill(input) {
@@ -2119,11 +2163,27 @@
       });
       el("audioStyleSelect").addEventListener("change", (e) => pushConfig({ audio_style: e.target.value }));
 
-      el("aboutBtn").addEventListener("click", () => el("aboutModal").classList.add("open"));
-      el("closeAboutBtn").addEventListener("click", () => el("aboutModal").classList.remove("open"));
-      el("aboutModal").addEventListener("click", (e) => {
-        if (e.target === el("aboutModal")) el("aboutModal").classList.remove("open");
+      el("aboutBtn").addEventListener("click", () => {
+        el("aboutModal").classList.add("open");
+        requestAnimationFrame(reportDragRegions);
       });
+      el("closeAboutBtn").addEventListener("click", () => {
+        el("aboutModal").classList.remove("open");
+        requestAnimationFrame(reportDragRegions);
+      });
+      el("aboutModal").addEventListener("click", (e) => {
+        if (e.target === el("aboutModal")) {
+          el("aboutModal").classList.remove("open");
+          requestAnimationFrame(reportDragRegions);
+        }
+      });
+      window.addEventListener("resize", scheduleDragSync);
+      const scroller = document.querySelector(".content-scroll");
+      if (scroller) scroller.addEventListener("scroll", scheduleDragSync, { passive: true });
+      if (typeof ResizeObserver !== "undefined") {
+        const ro = new ResizeObserver(scheduleDragSync);
+        ro.observe(document.body);
+      }
       document.querySelectorAll(".ext-link").forEach((link) => {
         link.addEventListener("click", (e) => {
           e.preventDefault();
@@ -2182,6 +2242,7 @@
       await loadDevices();
       await pollOnce();
       startStream();
+      requestAnimationFrame(reportDragRegions);
     })();
   </script>
 </body>
