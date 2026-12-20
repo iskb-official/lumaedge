@@ -239,37 +239,47 @@ class LumaEdgeAppDelegate(
             | AppKit.NSWindowStyleMaskClosable
             | AppKit.NSWindowStyleMaskMiniaturizable
             | AppKit.NSWindowStyleMaskResizable
+            | AppKit.NSWindowStyleMaskFullSizeContentView
         )
-        rect = Foundation.NSMakeRect(0, 0, 1240, 860)
+        rect = Foundation.NSMakeRect(0, 0, 1140, 748)
         self.window = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
             rect, style, AppKit.NSBackingStoreBuffered, False
         )
         self.window.setTitle_("LumaEdge")
-        self.window.setMinSize_(Foundation.NSMakeSize(860, 620))
+        self.window.setTitleVisibility_(AppKit.NSWindowTitleHidden)
+        self.window.setMinSize_(Foundation.NSMakeSize(880, 600))
         self.window.setAppearance_(
             AppKit.NSAppearance.appearanceNamed_(AppKit.NSAppearanceNameDarkAqua)
         )
-        self.window.setBackgroundColor_(
-            AppKit.NSColor.colorWithCalibratedRed_green_blue_alpha_(0.031, 0.043, 0.067, 1.0)
-        )
+        self.window.setOpaque_(False)
+        self.window.setBackgroundColor_(AppKit.NSColor.clearColor())
         self.window.setTitlebarAppearsTransparent_(True)
+        self.window.setMovableByWindowBackground_(True)
         self.window.center()
         self.window.setFrameAutosaveName_("LumaEdgeMainWindow")
         self.window.setDelegate_(self)
 
-        cfg = WebKit.WKWebViewConfiguration.alloc().init()
-        self.webview = WebKit.WKWebView.alloc().initWithFrame_configuration_(
-            self.window.contentView().bounds(), cfg
+        bounds = self.window.contentView().bounds()
+        fx_view = AppKit.NSVisualEffectView.alloc().initWithFrame_(bounds)
+        fx_view.setAutoresizingMask_(
+            AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable
         )
+        fx_view.setMaterial_(AppKit.NSVisualEffectMaterialUnderWindowBackground)
+        fx_view.setBlendingMode_(AppKit.NSVisualEffectBlendingModeBehindWindow)
+        fx_view.setState_(AppKit.NSVisualEffectStateActive)
+
+        cfg = WebKit.WKWebViewConfiguration.alloc().init()
+        self.webview = WebKit.WKWebView.alloc().initWithFrame_configuration_(bounds, cfg)
         self.webview.setAutoresizingMask_(
             AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable
         )
         self.webview.setUIDelegate_(self)
         self.webview.setValue_forKey_(False, "drawsBackground")
 
-        self.window.setContentView_(self.webview)
+        fx_view.addSubview_(self.webview)
+        self.window.setContentView_(fx_view)
 
-        ns_url = Foundation.NSURL.URLWithString_(self.base_url)
+        ns_url = Foundation.NSURL.URLWithString_(f"{self.base_url}?native=1")
         req = Foundation.NSURLRequest.requestWithURL_(ns_url)
         self.webview.loadRequest_(req)
 

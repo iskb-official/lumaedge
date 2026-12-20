@@ -3,585 +3,1699 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>LumaEdge · Precision Screen-Sync &amp; Ambient ARGB Control</title>
+  <title>LumaEdge</title>
   <link rel="icon" type="image/png" href="/icon.png" />
   <style>
     :root {
-      --bg: #080b11;
-      --surface: rgba(16, 21, 32, 0.88);
-      --surface-2: #182030;
-      --surface-3: #202a3f;
-      --border: rgba(148, 163, 184, 0.16);
-      --border-strong: rgba(148, 163, 184, 0.28);
-      --text: #f1f5f9;
-      --muted: #94a3b8;
-      --accent: #6366f1;
-      --accent-2: #06b6d4;
-      --ok: #22c55e;
-      --warn: #f59e0b;
-      --err: #ef4444;
+      color-scheme: dark;
+      --bg-fallback: #16171b;
+      --sidebar-bg: rgba(34, 35, 41, 0.94);
+      --canvas-bg: #18191e;
+      --toolbar-bg: rgba(28, 29, 35, 0.86);
+      --group-bg: rgba(255, 255, 255, 0.045);
+      --group-bg-hover: rgba(255, 255, 255, 0.07);
+      --control-bg: rgba(255, 255, 255, 0.075);
+      --control-bg-hover: rgba(255, 255, 255, 0.125);
+      --hairline: rgba(255, 255, 255, 0.085);
+      --hairline-strong: rgba(255, 255, 255, 0.16);
+      --text: #f5f5f7;
+      --text-secondary: #a1a1a6;
+      --text-tertiary: #6e6e73;
+      --blue: #0a84ff;
+      --blue-tint: rgba(10, 132, 255, 0.16);
+      --green: #30d158;
+      --amber: #ff9f0a;
+      --red: #ff453a;
+      --red-tint: rgba(255, 69, 58, 0.14);
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
+      --shadow-md: 0 10px 30px rgba(0, 0, 0, 0.32);
+      --radius-sm: 7px;
+      --radius-md: 11px;
+      --radius-lg: 14px;
     }
-    * { box-sizing: border-box; }
-    body {
+
+    html.native-mac {
+      --sidebar-bg: rgba(34, 35, 41, 0.44);
+      --canvas-bg: rgba(22, 23, 27, 0.84);
+      --toolbar-bg: rgba(26, 27, 32, 0.72);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
       margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
-      background:
-        radial-gradient(900px 500px at 12% -10%, rgba(6, 182, 212, 0.12), transparent 60%),
-        radial-gradient(900px 500px at 90% 0%, rgba(99, 102, 241, 0.14), transparent 60%),
-        var(--bg);
+      padding: 0;
+      height: 100%;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif;
+      font-size: 13px;
+      line-height: 1.4;
       color: var(--text);
-      min-height: 100vh;
-      padding: 34px 24px 28px;
+      background: transparent;
       -webkit-font-smoothing: antialiased;
+      user-select: none;
     }
-    .shell { max-width: 1240px; margin: 0 auto; }
 
-    header {
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-      gap: 16px; margin-bottom: 18px;
-      padding-bottom: 16px; border-bottom: 1px solid var(--border);
+    html:not(.native-mac) body {
+      background: var(--bg-fallback);
     }
-    .brand { display: flex; align-items: center; gap: 13px; }
-    .brand img { width: 44px; height: 44px; border-radius: 11px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); }
-    .brand h1 { margin: 0; font-size: 21px; font-weight: 700; letter-spacing: -0.02em; }
-    .brand p { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
 
-    .header-actions { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
-    .status-pill {
-      display: inline-flex; align-items: center; gap: 8px;
-      padding: 7px 13px; border-radius: 999px;
-      background: var(--surface); border: 1px solid var(--border);
-      font-size: 12.5px; color: #cbd5e1;
+    /* App Window Shell */
+    .app-frame {
+      display: grid;
+      grid-template-columns: 228px 1fr;
+      height: 100vh;
+      width: 100vw;
+      overflow: hidden;
     }
-    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
-    .dot.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
-    .dot.warn { background: var(--warn); }
-    .dot.err { background: var(--err); box-shadow: 0 0 8px var(--err); }
 
-    button {
-      font: inherit; cursor: pointer;
-      border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
-      border-radius: 10px; padding: 8px 13px; font-size: 12.5px; font-weight: 500;
-      transition: transform 0.08s ease, border-color 0.15s ease, background 0.15s ease;
+    /* Sidebar (macOS Source List Material) */
+    .sidebar {
+      display: flex;
+      flex-direction: column;
+      background: var(--sidebar-bg);
+      border-right: 1px solid var(--hairline);
+      padding: 12px 12px 14px;
+      min-height: 0;
     }
-    button:hover { border-color: var(--border-strong); background: var(--surface-3); }
-    button:active { transform: scale(0.98); }
-    button.primary {
-      background: linear-gradient(135deg, var(--accent-2), var(--accent));
-      border-color: transparent; color: #fff; font-weight: 600;
-    }
-    button.danger {
-      background: rgba(239, 68, 68, 0.13);
-      border-color: rgba(239, 68, 68, 0.42);
-      color: #fecaca;
-    }
-    button.danger:hover { background: rgba(239, 68, 68, 0.24); }
-    button.ghost { background: transparent; }
 
-    .error-banner {
-      display: none; margin-bottom: 16px; padding: 12px 16px; border-radius: 12px;
-      background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.45);
-      color: #fecaca; font-size: 13px; line-height: 1.5;
-      align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    .traffic-clearance {
+      height: 30px;
+      flex-shrink: 0;
+      -webkit-app-region: drag;
     }
-    .error-banner.visible { display: flex; }
 
-    .telemetry-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 18px; }
-    @media (max-width: 980px) { .telemetry-grid { grid-template-columns: repeat(2, 1fr); } }
-    @media (max-width: 560px) { .telemetry-grid { grid-template-columns: 1fr; } }
-
-    .metric-card {
-      background: var(--surface); backdrop-filter: blur(12px);
-      border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px;
+    html:not(.native-mac) .traffic-clearance {
+      height: 4px;
     }
-    .metric-top {
-      display: flex; justify-content: space-between; align-items: center;
-      font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em;
-    }
-    .metric-value { margin-top: 7px; font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
-    .metric-sub { margin-top: 4px; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .meter-track { margin-top: 10px; height: 5px; width: 100%; border-radius: 999px; background: rgba(148, 163, 184, 0.15); overflow: hidden; }
-    .meter-fill { height: 100%; width: 0%; border-radius: 999px; background: linear-gradient(90deg, var(--accent-2), var(--accent)); transition: width 0.35s ease; }
 
-    .grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 18px; align-items: start; }
-    @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } }
-
-    .card {
-      background: var(--surface); backdrop-filter: blur(12px);
-      border: 1px solid var(--border); border-radius: 16px; padding: 18px;
-      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28);
+    .sidebar-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 8px 14px;
+      border-bottom: 1px solid var(--hairline);
+      margin-bottom: 12px;
     }
-    .card + .card { margin-top: 16px; }
-    .card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; gap: 8px; }
-    .card-title { margin: 0; font-size: 12.5px; font-weight: 650; color: #cbd5e1; text-transform: uppercase; letter-spacing: 0.07em; }
+
+    .sidebar-brand img {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.36);
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-size: 14.5px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      color: var(--text);
+    }
+
+    .brand-ver {
+      font-size: 11px;
+      color: var(--text-tertiary);
+      margin-top: 1px;
+    }
+
+    .nav-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-tertiary);
+      padding: 4px 10px 6px;
+      letter-spacing: 0.01em;
+    }
+
+    .nav-list {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .nav-item {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      height: 33px;
+      padding: 0 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      text-align: left;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+
+    .nav-item svg {
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+      opacity: 0.86;
+    }
+
+    .nav-item:hover {
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text);
+    }
+
+    .nav-item.active {
+      background: var(--blue);
+      color: #ffffff;
+      box-shadow: 0 1px 4px rgba(10, 132, 255, 0.35);
+    }
+
+    .nav-item.active svg {
+      opacity: 1;
+    }
+
+    /* Sidebar quick status footer */
+    .sidebar-spacer {
+      flex: 1;
+    }
+
+    .hw-summary {
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-md);
+      padding: 11px 12px;
+      margin-bottom: 10px;
+    }
+
+    .hw-status-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text);
+    }
+
+    .dot {
+      width: 7.5px;
+      height: 7.5px;
+      border-radius: 50%;
+      background: var(--text-tertiary);
+      flex-shrink: 0;
+    }
+
+    .dot.ok { background: var(--green); box-shadow: 0 0 0 3px rgba(48, 209, 88, 0.18); }
+    .dot.warn { background: var(--amber); box-shadow: 0 0 0 3px rgba(255, 159, 10, 0.16); }
+    .dot.err { background: var(--red); box-shadow: 0 0 0 3px rgba(255, 69, 58, 0.18); }
+
+    .hw-meta {
+      margin-top: 6px;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .sidebar-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    /* Main Workspace */
+    .main-pane {
+      display: flex;
+      flex-direction: column;
+      background: var(--canvas-bg);
+      min-width: 0;
+      min-height: 0;
+    }
+
+    .toolbar {
+      height: 52px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 0 20px;
+      background: var(--toolbar-bg);
+      border-bottom: 1px solid var(--hairline);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+    }
+
+    .toolbar-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .toolbar-title {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      color: var(--text);
+    }
+
+    .mode-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 24px;
+      padding: 0 9px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid var(--hairline);
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .toolbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    /* Standardized macOS Controls & Buttons (30px standard height, 15px icons) */
+    button.btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 30px;
+      padding: 0 11px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--hairline);
+      background: var(--control-bg);
+      color: var(--text);
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      box-shadow: var(--shadow-sm);
+      transition: background 0.14s ease, border-color 0.14s ease, transform 0.08s ease;
+    }
+
+    button.btn svg {
+      width: 15px;
+      height: 15px;
+      flex-shrink: 0;
+      opacity: 0.9;
+    }
+
+    button.btn:hover {
+      background: var(--control-bg-hover);
+      border-color: var(--hairline-strong);
+    }
+
+    button.btn:active {
+      transform: scale(0.985);
+    }
+
+    button.btn.primary {
+      background: var(--blue);
+      border-color: rgba(255, 255, 255, 0.16);
+      color: #ffffff;
+    }
+
+    button.btn.primary:hover {
+      background: #1a8dff;
+    }
+
+    button.btn.danger {
+      background: var(--red-tint);
+      border-color: rgba(255, 69, 58, 0.34);
+      color: #ff9f99;
+    }
+
+    button.btn.danger:hover {
+      background: rgba(255, 69, 58, 0.24);
+      border-color: rgba(255, 69, 58, 0.5);
+    }
+
+    button.btn.ghost {
+      background: transparent;
+      border-color: transparent;
+      box-shadow: none;
+      color: var(--text-secondary);
+    }
+
+    button.btn.ghost:hover {
+      background: rgba(255, 255, 255, 0.07);
+      color: var(--text);
+    }
+
+    button.btn.icon-only {
+      width: 30px;
+      padding: 0;
+    }
+
+    /* Scrollable Content Area */
+    .content-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 18px 20px 24px;
+    }
+
+    .content-scroll::-webkit-scrollbar {
+      width: 8px;
+    }
+    .content-scroll::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.14);
+      border-radius: 999px;
+    }
+
+    /* Inline Attention Banner */
+    .alert-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 11px 14px;
+      margin-bottom: 16px;
+      border-radius: var(--radius-md);
+      background: rgba(255, 69, 58, 0.12);
+      border: 1px solid rgba(255, 69, 58, 0.35);
+      color: #ffb4ae;
+      font-size: 12.5px;
+      line-height: 1.45;
+    }
+
+    .alert-bar.visible {
+      display: flex;
+    }
+
+    .alert-msg {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      flex: 1;
+      min-width: 220px;
+    }
+
+    .alert-msg svg {
+      width: 17px;
+      height: 17px;
+      flex-shrink: 0;
+      color: var(--red);
+    }
+
+    /* Studio & Layout Split Grid */
+    .workspace-grid {
+      display: grid;
+      grid-template-columns: minmax(320px, 0.94fr) minmax(360px, 1.06fr);
+      gap: 18px;
+      align-items: start;
+    }
+
+    .workspace-grid.single-col {
+      grid-template-columns: 1fr;
+    }
+
+    .system-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+
+    @media (max-width: 960px) {
+      .workspace-grid,
+      .system-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 760px) {
+      .app-frame {
+        grid-template-columns: 1fr;
+        grid-template-rows: auto 1fr;
+      }
+      .sidebar {
+        border-right: none;
+        border-bottom: 1px solid var(--hairline);
+        padding: 10px 14px;
+      }
+      .traffic-clearance,
+      .sidebar-spacer,
+      .hw-summary {
+        display: none;
+      }
+      .nav-list {
+        flex-direction: row;
+        gap: 6px;
+      }
+      .nav-label {
+        display: none;
+      }
+    }
+
+    /* Section Headings */
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin: 0 0 8px 2px;
+    }
+
+    .section-title {
+      margin: 0;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      letter-spacing: 0.005em;
+    }
+
+    .section-sub {
+      font-size: 11.5px;
+      color: var(--text-tertiary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* macOS Inset Grouped Container */
+    .group-box {
+      background: var(--group-bg);
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+    }
+
+    .group-box + .group-section {
+      margin-top: 16px;
+    }
+
+    .group-section + .group-section {
+      margin-top: 16px;
+    }
+
+    .setting-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      min-height: 46px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .setting-row:last-child {
+      border-bottom: none;
+    }
+
+    .setting-row.vertical {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 9px;
+      padding: 12px 14px;
+    }
+
+    .setting-label {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text);
+    }
+
+    .setting-desc {
+      font-size: 11.5px;
+      color: var(--text-tertiary);
+      margin-top: 2px;
+      line-height: 1.35;
+    }
+
+    .setting-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .val-readout {
+      min-width: 44px;
+      text-align: right;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Slider styling with live progress fill */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 150px;
+      height: 4px;
+      border-radius: 999px;
+      background: linear-gradient(
+        to right,
+        var(--blue) 0%,
+        var(--blue) var(--pct, 50%),
+        rgba(255, 255, 255, 0.16) var(--pct, 50%),
+        rgba(255, 255, 255, 0.16) 100%
+      );
+      outline: none;
+      cursor: pointer;
+    }
+
+    input[type="range"].wide-range {
+      width: 100%;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      background: #ffffff;
+      border: 0.5px solid rgba(0, 0, 0, 0.2);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+      transition: transform 0.1s ease;
+    }
+
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.1);
+    }
+
+    /* Native macOS Select & Number Inputs */
+    select, input[type="number"] {
+      height: 30px;
+      padding: 0 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--hairline);
+      background: rgba(255, 255, 255, 0.07);
+      color: var(--text);
+      font: inherit;
+      font-size: 12.5px;
+      outline: none;
+      transition: border-color 0.14s ease, background 0.14s ease;
+    }
+
+    select {
+      min-width: 180px;
+      max-width: 240px;
+    }
+
+    select:hover, input[type="number"]:hover {
+      background: rgba(255, 255, 255, 0.1);
+      border-color: var(--hairline-strong);
+    }
+
+    select:focus, input[type="number"]:focus {
+      border-color: var(--blue);
+    }
+
+    /* macOS Switch */
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 38px;
+      height: 22px;
+      flex-shrink: 0;
+    }
+
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+
+    .slider {
+      position: absolute;
+      inset: 0;
+      cursor: pointer;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.16);
+      transition: background 0.18s ease;
+    }
+
+    .slider:before {
+      content: "";
+      position: absolute;
+      left: 2px;
+      top: 2px;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+      transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .switch input:checked + .slider {
+      background: var(--green);
+    }
+
+    .switch input:checked + .slider:before {
+      transform: translateX(16px);
+    }
+
+    .switch input:disabled + .slider {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
+    /* Segmented Mode Control (NSSegmentedControl look) */
+    .segmented-control {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 3px;
+      padding: 3px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--hairline);
+      margin-bottom: 14px;
+    }
+
+    @media (max-width: 1120px) {
+      .segmented-control {
+        grid-template-columns: repeat(3, 1fr);
+      }
+    }
+
+    .mode-btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      height: 30px;
+      padding: 0 6px;
+      border: none;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--text-secondary);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+    }
+
+    .mode-btn svg {
+      width: 14px;
+      height: 14px;
+      flex-shrink: 0;
+    }
+
+    .mode-btn:hover {
+      color: var(--text);
+      background: rgba(255, 255, 255, 0.045);
+    }
+
+    .mode-btn.active {
+      background: rgba(255, 255, 255, 0.14);
+      color: #ffffff;
+      font-weight: 600;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35), inset 0 0.5px 0 rgba(255, 255, 255, 0.22);
+    }
+
+    /* Live Monitor Visualizer Stage */
+    .stage-card {
+      background: var(--group-bg);
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-lg);
+      padding: 14px;
+    }
 
     .preview-stage {
-      position: relative; width: 100%; aspect-ratio: 16 / 10;
-      background: radial-gradient(circle at center, #111827 0%, #070a10 100%);
-      border-radius: 14px; border: 1px solid rgba(148, 163, 184, 0.16);
-      overflow: hidden; display: flex; align-items: center; justify-content: center;
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 10;
+      border-radius: 10px;
+      background: #0f1014;
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
     }
+
+    .ambient-halo {
+      position: absolute;
+      inset: 8%;
+      border-radius: 18px;
+      filter: blur(28px);
+      opacity: 0.42;
+      pointer-events: none;
+      transition: background 0.18s linear, opacity 0.25s ease;
+    }
+
     .monitor-frame {
-      position: relative; width: 76%; height: 68%; border-radius: 11px;
-      background: #0b101a; border: 2px solid #2b3852;
-      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.65);
-      display: flex; align-items: center; justify-content: center; flex-direction: column;
-      text-align: center; padding: 14px;
+      position: relative;
+      z-index: 1;
+      width: 74%;
+      height: 64%;
+      border-radius: 9px;
+      background: linear-gradient(180deg, #171920 0%, #101116 100%);
+      border: 1.5px solid rgba(255, 255, 255, 0.16);
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 14px;
     }
-    .monitor-frame .mon-label { font-size: 14px; font-weight: 600; color: #e2e8f0; }
-    .monitor-frame .mon-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
-    .led-layer { position: absolute; inset: 0; pointer-events: none; }
+
+    .mon-label {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text);
+      letter-spacing: -0.01em;
+    }
+
+    .mon-sub {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      margin-top: 4px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .led-layer {
+      position: absolute;
+      inset: 0;
+      z-index: 2;
+      pointer-events: none;
+    }
+
     .led-dot {
-      position: absolute; width: 11px; height: 11px; border-radius: 50%;
-      transform: translate(-50%, -50%); border: 1px solid rgba(255, 255, 255, 0.24);
+      position: absolute;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      transform: translate(-50%, -50%);
+      border: 1px solid rgba(255, 255, 255, 0.22);
       transition: background-color 0.06s linear, box-shadow 0.06s linear;
     }
-    .led-dot.led-zero { width: 14px; height: 14px; border: 2px solid #ffffff; z-index: 2; }
-    .preview-meta { margin-top: 12px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--muted); }
 
-    .preset-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; align-items: center; }
-    .preset-chip {
-      padding: 6px 11px; font-size: 12px; border-radius: 999px;
-      background: rgba(99, 102, 241, 0.1); border-color: rgba(99, 102, 241, 0.3); color: #c7d2fe;
+    .led-dot.led-zero {
+      width: 13px;
+      height: 13px;
+      border: 2px solid #ffffff;
+      z-index: 3;
     }
-    .preset-chip:hover { background: rgba(99, 102, 241, 0.22); }
 
-    .mode-tabs { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-bottom: 16px; }
-    @media (max-width: 600px) { .mode-tabs { grid-template-columns: repeat(3, 1fr); } }
-    .mode-btn { padding: 9px 4px; font-size: 12px; text-align: center; border-radius: 10px; background: var(--surface-2); }
-    .mode-btn.active { background: linear-gradient(135deg, var(--accent-2), var(--accent)); border-color: transparent; color: #fff; font-weight: 600; }
-
-    .field { margin-bottom: 13px; }
-    .field:last-child { margin-bottom: 0; }
-    .field-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 13px; }
-    .field-val { font-variant-numeric: tabular-nums; color: #bae6fd; font-weight: 600; font-size: 12.5px; }
-    select, input[type="number"] {
-      width: 100%; padding: 8px 10px; border-radius: 10px;
-      border: 1px solid var(--border); background: var(--surface-2);
-      color: var(--text); font: inherit; font-size: 13px;
+    .stage-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 10px;
+      font-size: 11.5px;
+      color: var(--text-tertiary);
+      font-variant-numeric: tabular-nums;
     }
-    input[type="range"] { width: 100%; accent-color: var(--accent-2); cursor: pointer; }
-    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-    .four-col { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-    .color-row { display: flex; align-items: center; gap: 12px; }
+
+    .legend-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      border: 1.5px solid #ffffff;
+      margin-right: 5px;
+      vertical-align: -1px;
+    }
+
+    .scene-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    /* Color picker & swatches */
+    .color-controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      width: 100%;
+    }
+
     input[type="color"] {
-      width: 52px; height: 38px; border: 1px solid var(--border);
-      border-radius: 10px; background: var(--surface-2); padding: 2px; cursor: pointer;
+      width: 44px;
+      height: 30px;
+      padding: 2px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--hairline);
+      background: rgba(255, 255, 255, 0.07);
+      cursor: pointer;
     }
-    .swatches { display: flex; flex-wrap: wrap; gap: 8px; }
-    .swatch { width: 25px; height: 25px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.25); padding: 0; }
 
-    .toggle-row { display: flex; align-items: center; justify-content: space-between; padding: 8px 0 2px; font-size: 13px; gap: 12px; }
-    .toggle-sub { font-size: 11.5px; color: var(--muted); display: block; margin-top: 2px; }
-    .switch { position: relative; display: inline-block; width: 42px; height: 24px; flex-shrink: 0; }
-    .switch input { opacity: 0; width: 0; height: 0; }
-    .slider { position: absolute; cursor: pointer; inset: 0; background: #273248; border-radius: 999px; transition: background 0.2s ease; }
-    .slider:before {
-      content: ""; position: absolute; height: 18px; width: 18px; left: 3px; bottom: 3px;
-      background: #fff; border-radius: 50%; transition: transform 0.2s ease;
+    .swatches {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      align-items: center;
     }
-    .switch input:checked + .slider { background: linear-gradient(135deg, var(--accent-2), var(--accent)); }
-    .switch input:checked + .slider:before { transform: translateX(18px); }
-    .switch input:disabled + .slider { opacity: 0.45; cursor: not-allowed; }
 
-    footer {
-      margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--border);
-      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;
-      gap: 10px; font-size: 12.5px; color: var(--muted);
+    .swatch {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      border: 1.5px solid rgba(255, 255, 255, 0.3);
+      cursor: pointer;
+      padding: 0;
+      transition: transform 0.12s ease, border-color 0.12s ease;
     }
-    footer a { color: #93c5fd; text-decoration: none; }
-    footer a:hover { text-decoration: underline; }
 
+    .swatch:hover {
+      transform: scale(1.12);
+      border-color: #ffffff;
+    }
+
+    /* Audio Spectrum Meters */
+    .spectrum-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      width: 100%;
+    }
+
+    .spec-band-label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      margin-bottom: 5px;
+    }
+
+    .meter-track {
+      height: 5px;
+      width: 100%;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.1);
+      overflow: hidden;
+    }
+
+    .meter-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: var(--blue);
+      transition: width 0.25s ease;
+    }
+
+    /* Custom Edges 4-column input */
+    .four-col {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      width: 100%;
+    }
+
+    .four-col label {
+      display: block;
+      font-size: 11px;
+      color: var(--text-tertiary);
+      margin-bottom: 4px;
+    }
+
+    .four-col input {
+      width: 100%;
+    }
+
+    /* Telemetry rows */
+    .tele-metric {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      width: 100%;
+    }
+
+    .tele-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .tele-val {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* About Modal Sheet */
     .modal-backdrop {
-      display: none; position: fixed; inset: 0; background: rgba(3, 6, 12, 0.72);
-      backdrop-filter: blur(6px); align-items: center; justify-content: center; padding: 20px; z-index: 50;
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 80;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: rgba(0, 0, 0, 0.52);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
     }
-    .modal-backdrop.open { display: flex; }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
     .modal {
-      max-width: 540px; width: 100%; background: #121826; border: 1px solid var(--border-strong);
-      border-radius: 18px; padding: 22px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+      width: 100%;
+      max-width: 450px;
+      background: #22232a;
+      border: 1px solid var(--hairline-strong);
+      border-radius: 16px;
+      padding: 24px 22px 20px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+      text-align: center;
     }
-    .modal-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
-    .modal-brand { display: flex; align-items: center; gap: 12px; }
-    .modal-brand img { width: 40px; height: 40px; border-radius: 10px; }
-    .modal h2 { margin: 0; font-size: 18px; }
-    .modal p { margin: 8px 0; font-size: 13.5px; line-height: 1.55; color: #cbd5e1; }
-    .modal .dev-box {
-      margin-top: 12px; padding: 13px; border-radius: 12px;
-      background: var(--surface-2); border: 1px solid var(--border); font-size: 13px; line-height: 1.55;
+
+    .modal-icon {
+      width: 58px;
+      height: 58px;
+      border-radius: 14px;
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
     }
-    .modal a { color: #7dd3fc; text-decoration: none; }
-    .modal a:hover { text-decoration: underline; }
-    .hidden { display: none; }
+
+    .modal h2 {
+      margin: 12px 0 2px;
+      font-size: 17px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+    }
+
+    .modal-sub {
+      font-size: 12px;
+      color: var(--text-secondary);
+      margin-bottom: 16px;
+    }
+
+    .dev-box {
+      text-align: left;
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-md);
+      padding: 13px 14px;
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: var(--text-secondary);
+    }
+
+    .dev-box strong {
+      color: var(--text);
+    }
+
+    .dev-box a {
+      color: #409cff;
+      text-decoration: none;
+    }
+
+    .dev-box a:hover {
+      text-decoration: underline;
+    }
+
+    .modal-actions {
+      margin-top: 16px;
+      display: flex;
+      justify-content: center;
+    }
+
+    .hidden {
+      display: none !important;
+    }
   </style>
+  <script>
+    if (window.location.search.indexOf("native=1") !== -1) {
+      document.documentElement.classList.add("native-mac");
+    }
+  </script>
 </head>
 <body>
-  <div class="shell">
-    <header>
-      <div class="brand">
+  <div class="app-frame">
+    <!-- Left Sidebar -->
+    <aside class="sidebar">
+      <div class="traffic-clearance"></div>
+
+      <div class="sidebar-brand">
         <img src="/icon.png" alt="LumaEdge" />
         <div>
-          <h1>LumaEdge</h1>
-          <p>Precision Screen-Sync &amp; Ambient ARGB Control for macOS</p>
+          <div class="brand-title">LumaEdge</div>
+          <div class="brand-ver">v1.2.0 · macOS</div>
         </div>
       </div>
-      <div class="header-actions">
-        <div class="status-pill">
+
+      <div class="nav-label">Workspace</div>
+      <nav class="nav-list" aria-label="Workspace Sections">
+        <button type="button" class="nav-item active" data-view="studio">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2.5" y="3.5" width="15" height="10.5" rx="2" />
+            <path d="M7 17h6M10 14v3" />
+          </svg>
+          <span>Lighting Studio</span>
+        </button>
+        <button type="button" class="nav-item" data-view="layout">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="6" height="6" rx="1.2" />
+            <rect x="11" y="3" width="6" height="6" rx="1.2" />
+            <rect x="3" y="11" width="6" height="6" rx="1.2" />
+            <rect x="11" y="11" width="6" height="6" rx="1.2" />
+          </svg>
+          <span>Layout &amp; USB</span>
+        </button>
+        <button type="button" class="nav-item" data-view="system">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="10" cy="10" r="3" />
+            <path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4" />
+          </svg>
+          <span>System &amp; Audio</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-spacer"></div>
+
+      <div class="hw-summary">
+        <div class="hw-status-row">
           <span class="dot" id="statusDot"></span>
           <span id="statusText">Connecting…</span>
         </div>
-        <button id="refreshBtn" type="button">Refresh Devices</button>
-        <button id="aboutBtn" class="ghost" type="button">About</button>
-        <button id="offBtn" class="danger" type="button">Turn Off</button>
-        <button id="quitBtn" type="button" title="Stop background server and turn off LEDs">Quit App</button>
+        <div class="hw-meta" id="sidebarPortMeta">Detecting AT32 controller…</div>
       </div>
-    </header>
 
-    <div class="error-banner" id="errorBanner">
-      <span id="errorText"></span>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button id="reqPermBannerBtn" type="button" class="primary hidden">Request Permission</button>
-        <button id="openPermBannerBtn" type="button" class="hidden">Open Settings</button>
-        <button id="retryBannerBtn" type="button" class="hidden">Retry Sync</button>
+      <div class="sidebar-footer">
+        <button id="aboutBtn" class="btn ghost" type="button" style="flex:1;justify-content:flex-start;">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="10" cy="10" r="7.5" />
+            <path d="M10 9.2v4.3M10 6.5h.01" />
+          </svg>
+          <span>About</span>
+        </button>
+        <button id="quitBtn" class="btn ghost" type="button" title="Stop LumaEdge and turn off LEDs">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10 3v6.5M5.4 5.4a6.5 6.5 0 1 0 9.2 0" />
+          </svg>
+          <span>Quit</span>
+        </button>
       </div>
+    </aside>
+
+    <!-- Main Content Pane -->
+    <div class="main-pane">
+      <header class="toolbar">
+        <div class="toolbar-left">
+          <h1 class="toolbar-title" id="viewTitle">Lighting Studio</h1>
+          <span class="mode-badge" id="toolbarModeBadge">—</span>
+        </div>
+        <div class="toolbar-actions">
+          <button id="refreshBtn" class="btn" type="button" title="Rescan USB ports & monitors">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M16.5 10a6.5 6.5 0 1 1-1.7-4.4M16.5 3.5v3.2h-3.2" />
+            </svg>
+            <span>Refresh</span>
+          </button>
+          <button id="testLedBtn" class="btn" type="button" title="Flash LED #0 white and #1–4 cyan">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="10" cy="10" r="6.5" />
+              <circle cx="10" cy="10" r="2.2" />
+            </svg>
+            <span>Test LED #0</span>
+          </button>
+          <button id="offBtn" class="btn danger" type="button">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M10 3.2v6.2M5.7 5.7a6.2 6.2 0 1 0 8.6 0" />
+            </svg>
+            <span>Turn Off</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="content-scroll">
+        <div class="alert-bar" id="errorBanner">
+          <div class="alert-msg">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M10 3.2 2.5 16.5h15L10 3.2z" />
+              <path d="M10 8.2v3.6M10 14.3h.01" />
+            </svg>
+            <span id="errorText"></span>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button id="reqPermBannerBtn" type="button" class="btn primary hidden">Request Permission</button>
+            <button id="openPermBannerBtn" type="button" class="btn hidden">Open Settings</button>
+            <button id="retryBannerBtn" type="button" class="btn hidden">Retry Sync</button>
+          </div>
+        </div>
+
+        <!-- Studio & Layout Split Container -->
+        <div class="workspace-grid" id="workspaceGrid">
+          <!-- Persistent Left Stage Column for Studio + Layout -->
+          <section id="stageColumn">
+            <div class="section-head">
+              <h2 class="section-title">Strip Preview</h2>
+              <span class="section-sub" id="edgeSplitText">R: 9 · T: 16 · L: 9 · B: 16</span>
+            </div>
+
+            <div class="stage-card">
+              <div class="preview-stage">
+                <div class="ambient-halo" id="ambientHalo"></div>
+                <div class="monitor-frame">
+                  <div class="mon-label" id="monPreviewTitle">Display 1</div>
+                  <div class="mon-sub" id="monPreviewSub">50 LEDs · bottom-left · CW</div>
+                </div>
+                <div class="led-layer" id="ledLayer"></div>
+              </div>
+
+              <div class="stage-meta">
+                <span><span class="legend-dot"></span>LED #0 Origin</span>
+                <span id="letterboxBadge">Live SSE Stream</span>
+              </div>
+
+              <div class="scene-row">
+                <button type="button" class="btn preset-chip" data-preset="cinema">
+                  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="2.5" y="4.5" width="15" height="11" rx="2" />
+                    <path d="M2.5 8h15M2.5 12h15" />
+                  </svg>
+                  <span>Cinema 24Hz</span>
+                </button>
+                <button type="button" class="btn preset-chip" data-preset="gaming">
+                  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M11 2.8 4.5 11.2h5L8.8 17.2 15.5 8.8h-5L11 2.8z" />
+                  </svg>
+                  <span>Gaming 60Hz</span>
+                </button>
+                <button type="button" class="btn preset-chip" data-preset="focus">
+                  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="10" cy="10" r="3.5" />
+                    <path d="M10 2.5v1.8M10 15.7v1.8M2.5 10h1.8M15.7 10h1.8" />
+                  </svg>
+                  <span>Warm Desk</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Right Column: Studio Controls -->
+          <section id="studioView">
+            <div class="section-head">
+              <h2 class="section-title">Lighting Mode</h2>
+              <span class="section-sub" id="activeFpsSub">—</span>
+            </div>
+
+            <div class="segmented-control" id="modeTabs">
+              <button type="button" class="mode-btn" data-mode="ambilight">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2.5" y="4" width="15" height="10" rx="2" />
+                  <path d="M7.5 16.5h5" />
+                </svg>
+                <span>Screen</span>
+              </button>
+              <button type="button" class="mode-btn" data-mode="audio">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M3.5 10v0M6.8 6.5v7M10 4v12M13.2 7v6M16.5 9.5v1" />
+                </svg>
+                <span>Sound</span>
+              </button>
+              <button type="button" class="mode-btn" data-mode="solid">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="10" cy="10" r="6" />
+                </svg>
+                <span>Solid</span>
+              </button>
+              <button type="button" class="mode-btn" data-mode="breathing">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M3 11c2.5-5 4.5-5 7 0s4.5 5 7 0" />
+                </svg>
+                <span>Breathe</span>
+              </button>
+              <button type="button" class="mode-btn" data-mode="rainbow">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M3.5 14a6.5 6.5 0 0 1 13 0M6.2 14a3.8 3.8 0 0 1 7.6 0" />
+                </svg>
+                <span>Rainbow</span>
+              </button>
+              <button type="button" class="mode-btn" data-mode="off">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M10 3.5v6M6 5.8a6 6 0 1 0 8 0" />
+                </svg>
+                <span>Off</span>
+              </button>
+            </div>
+
+            <!-- Ambilight Group -->
+            <div id="ambilightPanel" class="group-section">
+              <div class="group-box">
+                <div class="setting-row">
+                  <label class="setting-label" for="monitorSelect">Target Display</label>
+                  <select id="monitorSelect"></select>
+                </div>
+                <div class="setting-row">
+                  <label class="setting-label" for="fpsRange">Capture Rate</label>
+                  <div class="setting-right">
+                    <input id="fpsRange" type="range" min="5" max="60" step="1" />
+                    <span class="val-readout" id="fpsVal">30 FPS</span>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <label class="setting-label" for="smoothRange">Smoothing</label>
+                  <div class="setting-right">
+                    <input id="smoothRange" type="range" min="5" max="100" step="5" />
+                    <span class="val-readout" id="smoothVal">50%</span>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <label class="setting-label" for="edgeRange">Edge Depth</label>
+                  <div class="setting-right">
+                    <input id="edgeRange" type="range" min="2" max="25" step="1" />
+                    <span class="val-readout" id="edgeVal">8%</span>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <label class="setting-label" for="gammaRange">Color Gamma</label>
+                  <div class="setting-right">
+                    <input id="gammaRange" type="range" min="1.0" max="3.2" step="0.1" />
+                    <span class="val-readout" id="gammaVal">2.2</span>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <label class="setting-label" for="satRange">Saturation</label>
+                  <div class="setting-right">
+                    <input id="satRange" type="range" min="50" max="200" step="5" />
+                    <span class="val-readout" id="satVal">125%</span>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <label class="setting-label" for="blackRange">Black Cutoff</label>
+                  <div class="setting-right">
+                    <input id="blackRange" type="range" min="0" max="40" step="1" />
+                    <span class="val-readout" id="blackVal">8</span>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-label">Auto Letterbox Crop</div>
+                    <div class="setting-desc">Skip top &amp; bottom cinema bars in 21:9 content</div>
+                  </div>
+                  <label class="switch">
+                    <input id="letterboxToggle" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <!-- System Sound Sync Group -->
+            <div id="audioPanel" class="group-section hidden">
+              <div class="group-box">
+                <div class="setting-row">
+                  <label class="setting-label" for="audioStyleSelect">Sound Sync Style</label>
+                  <select id="audioStyleSelect">
+                    <option value="spectrum">Spectrum Perimeter</option>
+                    <option value="pulse">Beat Pulse</option>
+                    <option value="wave">Energy Wave</option>
+                  </select>
+                </div>
+                <div class="setting-row">
+                  <label class="setting-label" for="audioSensRange">Audio Sensitivity</label>
+                  <div class="setting-right">
+                    <input id="audioSensRange" type="range" min="0.3" max="3.0" step="0.1" />
+                    <span class="val-readout" id="audioSensVal">1.2×</span>
+                  </div>
+                </div>
+                <div class="setting-row vertical">
+                  <div class="tele-top">
+                    <span class="setting-label">System Audio Spectrum</span>
+                    <span class="val-readout" id="audioLevelText">0%</span>
+                  </div>
+                  <div class="spectrum-grid">
+                    <div>
+                      <div class="spec-band-label"><span>Bass</span></div>
+                      <div class="meter-track"><div class="meter-fill" id="bassBar" style="background:var(--red);"></div></div>
+                    </div>
+                    <div>
+                      <div class="spec-band-label"><span>Mid</span></div>
+                      <div class="meter-track"><div class="meter-fill" id="midBar" style="background:var(--green);"></div></div>
+                    </div>
+                    <div>
+                      <div class="spec-band-label"><span>High</span></div>
+                      <div class="meter-track"><div class="meter-fill" id="trebleBar" style="background:var(--blue);"></div></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Color Group -->
+            <div id="colorPanel" class="group-section hidden">
+              <div class="group-box">
+                <div class="setting-row vertical">
+                  <div class="tele-top">
+                    <label class="setting-label" for="colorPicker">Strip Color</label>
+                    <span class="val-readout" id="colorHex">#FF5A14</span>
+                  </div>
+                  <div class="color-controls">
+                    <input id="colorPicker" type="color" />
+                    <div class="swatches" id="swatches"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Breathing Group -->
+            <div id="breathingPanel" class="group-section hidden">
+              <div class="group-box">
+                <div class="setting-row">
+                  <label class="setting-label" for="breathRange">Breathing Cycle</label>
+                  <div class="setting-right">
+                    <input id="breathRange" type="range" min="0.8" max="10.0" step="0.2" />
+                    <span class="val-readout" id="breathVal">3.0 s</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Rainbow Group -->
+            <div id="rainbowPanel" class="group-section hidden">
+              <div class="group-box">
+                <div class="setting-row">
+                  <label class="setting-label" for="rainbowRange">Rainbow Speed</label>
+                  <div class="setting-right">
+                    <input id="rainbowRange" type="range" min="0.05" max="2.0" step="0.05" />
+                    <span class="val-readout" id="rainbowVal">0.35</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Master Brightness Always Visible -->
+            <div class="group-section">
+              <div class="group-box">
+                <div class="setting-row">
+                  <label class="setting-label" for="brightRange">Master Brightness</label>
+                  <div class="setting-right">
+                    <input id="brightRange" type="range" min="0" max="100" step="2" />
+                    <span class="val-readout" id="brightVal">100%</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Right Column: Hardware & Strip Layout View -->
+          <section id="layoutView" class="hidden">
+            <div class="section-head">
+              <h2 class="section-title">Hardware Controller</h2>
+            </div>
+
+            <div class="group-section">
+              <div class="group-box">
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-label">USB Serial Port</div>
+                    <div class="setting-desc">Artery AT32 CDC controller (0x2E3C:0x5740)</div>
+                  </div>
+                  <select id="portSelect"></select>
+                </div>
+              </div>
+            </div>
+
+            <div class="section-head" style="margin-top:16px;">
+              <h2 class="section-title">Strip Geometry</h2>
+            </div>
+
+            <div class="group-section">
+              <div class="group-box">
+                <div class="setting-row">
+                  <label class="setting-label" for="edgeModeSelect">Edge Split Mode</label>
+                  <select id="edgeModeSelect">
+                    <option value="auto">Auto (By Aspect Ratio)</option>
+                    <option value="custom">Custom Per-Edge</option>
+                  </select>
+                </div>
+                <div class="setting-row" id="autoLedsField">
+                  <label class="setting-label" for="ledsInput">LED Count</label>
+                  <div class="setting-right">
+                    <input id="ledsInput" type="range" min="4" max="60" step="1" />
+                    <span class="val-readout" id="ledsVal">50</span>
+                  </div>
+                </div>
+                <div class="setting-row vertical hidden" id="customEdgesPanel">
+                  <div class="setting-label">LEDs Per Edge (max 60 total, 0 = skip edge)</div>
+                  <div class="four-col">
+                    <div><label for="edgeLeft">Left</label><input id="edgeLeft" type="number" min="0" max="60" /></div>
+                    <div><label for="edgeTop">Top</label><input id="edgeTop" type="number" min="0" max="60" /></div>
+                    <div><label for="edgeRight">Right</label><input id="edgeRight" type="number" min="0" max="60" /></div>
+                    <div><label for="edgeBottom">Bottom</label><input id="edgeBottom" type="number" min="0" max="60" /></div>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <label class="setting-label" for="startSelect">Start Corner (Front View)</label>
+                  <select id="startSelect">
+                    <option value="bottom-left">Bottom-Left</option>
+                    <option value="bottom-right">Bottom-Right</option>
+                    <option value="top-left">Top-Left</option>
+                    <option value="top-right">Top-Right</option>
+                  </select>
+                </div>
+                <div class="setting-row">
+                  <label class="setting-label" for="dirSelect">Direction (Front View)</label>
+                  <select id="dirSelect">
+                    <option value="cw">Clockwise (CW)</option>
+                    <option value="ccw">Counter-Clockwise (CCW)</option>
+                  </select>
+                </div>
+                <div class="setting-row">
+                  <label class="setting-label" for="rotateRange">Corner Offset</label>
+                  <div class="setting-right">
+                    <input id="rotateRange" type="range" min="-15" max="15" step="1" />
+                    <span class="val-readout" id="rotateVal">0</span>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-label">Mirror Left / Right Sampling</div>
+                    <div class="setting-desc">Flip horizontal sampling orientation</div>
+                  </div>
+                  <label class="switch">
+                    <input id="mirrorToggle" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- Full-Pane System & Audio View -->
+        <section id="systemView" class="hidden">
+          <div class="system-grid">
+            <div>
+              <div class="section-head">
+                <h2 class="section-title">macOS Integration &amp; Power</h2>
+              </div>
+              <div class="group-box">
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-label">Auto-Off on Display Sleep / Lock</div>
+                    <div class="setting-desc">Power down LEDs when display sleeps or locks</div>
+                  </div>
+                  <label class="switch">
+                    <input id="sleepToggle" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-label">Launch at Login</div>
+                    <div class="setting-desc">Start LumaEdge in the background at macOS login</div>
+                  </div>
+                  <label class="switch">
+                    <input id="loginToggle" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-label">Menu Bar Quick Controls</div>
+                    <div class="setting-desc" id="menubarSub">Show LumaEdge status item in macOS menu bar</div>
+                  </div>
+                  <label class="switch">
+                    <input id="menubarToggle" type="checkbox" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-label">Screen Recording &amp; System Audio</div>
+                    <div class="setting-desc">Required for ScreenCaptureKit edge and audio capture</div>
+                  </div>
+                  <button type="button" class="btn" id="openScreenRecBtn">Open Settings…</button>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <div class="section-head">
+                <h2 class="section-title">System &amp; Stream Telemetry</h2>
+              </div>
+              <div class="group-box">
+                <div class="setting-row vertical">
+                  <div class="tele-metric">
+                    <div class="tele-top">
+                      <div>
+                        <div class="setting-label">GPU Utilization</div>
+                        <div class="setting-desc" id="gpuSubVal">Renderer / Tiler / VRAM</div>
+                      </div>
+                      <div style="text-align:right;">
+                        <div class="tele-val" id="gpuUtilVal">—</div>
+                        <div class="section-sub" id="gpuModelBadge">—</div>
+                      </div>
+                    </div>
+                    <div class="meter-track"><div class="meter-fill" id="gpuBar"></div></div>
+                  </div>
+                </div>
+
+                <div class="setting-row vertical">
+                  <div class="tele-metric">
+                    <div class="tele-top">
+                      <div>
+                        <div class="setting-label">System Memory</div>
+                        <div class="setting-desc" id="cpuSubVal">macOS Unified Memory</div>
+                      </div>
+                      <div style="text-align:right;">
+                        <div class="tele-val" id="memVal">—</div>
+                        <div class="section-sub" id="memPctBadge">—</div>
+                      </div>
+                    </div>
+                    <div class="meter-track"><div class="meter-fill" id="memBar" style="background:var(--green);"></div></div>
+                  </div>
+                </div>
+
+                <div class="setting-row vertical">
+                  <div class="tele-metric">
+                    <div class="tele-top">
+                      <div>
+                        <div class="setting-label">LumaEdge Process Footprint</div>
+                        <div class="setting-desc">RSS memory &amp; CPU usage</div>
+                      </div>
+                      <div style="text-align:right;">
+                        <div class="tele-val" id="appMemVal">—</div>
+                        <div class="section-sub" id="appCpuBadge">CPU —</div>
+                      </div>
+                    </div>
+                    <div class="meter-track"><div class="meter-fill" id="appBar" style="background:var(--amber);"></div></div>
+                  </div>
+                </div>
+
+                <div class="setting-row vertical">
+                  <div class="tele-metric">
+                    <div class="tele-top">
+                      <div>
+                        <div class="setting-label">LED Output Stream</div>
+                        <div class="setting-desc" id="ledCountSub">50 active ARGB channels</div>
+                      </div>
+                      <div style="text-align:right;">
+                        <div class="tele-val" id="fpsMetricVal">—</div>
+                        <div class="section-sub" id="portBadge">USB —</div>
+                      </div>
+                    </div>
+                    <div class="meter-track"><div class="meter-fill" id="fpsBar"></div></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
     </div>
-
-    <section class="telemetry-grid">
-      <div class="metric-card">
-        <div class="metric-top">
-          <span>GPU Utilization</span>
-          <span id="gpuModelBadge">—</span>
-        </div>
-        <div class="metric-value" id="gpuUtilVal">—</div>
-        <div class="metric-sub" id="gpuSubVal">Renderer / Tiler / VRAM</div>
-        <div class="meter-track"><div class="meter-fill" id="gpuBar"></div></div>
-      </div>
-
-      <div class="metric-card">
-        <div class="metric-top">
-          <span>System Memory</span>
-          <span id="memPctBadge">—</span>
-        </div>
-        <div class="metric-value" id="memVal">—</div>
-        <div class="metric-sub" id="cpuSubVal">macOS Unified Memory</div>
-        <div class="meter-track"><div class="meter-fill" id="memBar"></div></div>
-      </div>
-
-      <div class="metric-card">
-        <div class="metric-top">
-          <span>LumaEdge Footprint</span>
-          <span id="appCpuBadge">CPU —</span>
-        </div>
-        <div class="metric-value" id="appMemVal">—</div>
-        <div class="metric-sub">Process RSS memory &amp; CPU</div>
-        <div class="meter-track"><div class="meter-fill" id="appBar"></div></div>
-      </div>
-
-      <div class="metric-card">
-        <div class="metric-top">
-          <span>LED Sync Stream</span>
-          <span id="portBadge">USB —</span>
-        </div>
-        <div class="metric-value" id="fpsMetricVal">—</div>
-        <div class="metric-sub" id="ledCountSub">50 active ARGB channels</div>
-        <div class="meter-track"><div class="meter-fill" id="fpsBar"></div></div>
-      </div>
-    </section>
-
-    <div class="grid">
-      <div>
-        <div class="card">
-          <div class="card-header">
-            <h2 class="card-title">Live Strip Preview</h2>
-            <span style="font-size:12px;color:var(--muted)" id="edgeSplitText">R: 9 · T: 16 · L: 9 · B: 16</span>
-          </div>
-          <div class="preview-stage">
-            <div class="monitor-frame">
-              <div class="mon-label" id="monPreviewTitle">Display 1</div>
-              <div class="mon-sub" id="monPreviewSub">50 LEDs · Bottom-Left · Clockwise</div>
-            </div>
-            <div class="led-layer" id="ledLayer"></div>
-          </div>
-          <div class="preview-meta">
-            <span>White ring = LED #0</span>
-            <span id="letterboxBadge">SSE Live Stream</span>
-          </div>
-          <div class="preset-row">
-            <button type="button" class="preset-chip" data-preset="cinema">Cinema (24Hz · Letterbox)</button>
-            <button type="button" class="preset-chip" data-preset="gaming">Gaming (Fast 60Hz)</button>
-            <button type="button" class="preset-chip" data-preset="focus">Warm Desk Glow</button>
-            <button type="button" id="testLedBtn" style="margin-left:auto;">Test LED #0</button>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-header">
-            <h2 class="card-title">macOS Integration &amp; Power</h2>
-            <button type="button" id="openScreenRecBtn">Screen Recording Settings…</button>
-          </div>
-          <div class="toggle-row">
-            <div>
-              <span>Auto-Off on Display Sleep / Lock</span>
-              <span class="toggle-sub">Turn LEDs off when display sleeps or screen locks, resume on wake</span>
-            </div>
-            <label class="switch">
-              <input id="sleepToggle" type="checkbox" />
-              <span class="slider"></span>
-            </label>
-          </div>
-          <div class="toggle-row">
-            <div>
-              <span>Launch at Login</span>
-              <span class="toggle-sub">Start LumaEdge automatically in background when signing into macOS</span>
-            </div>
-            <label class="switch">
-              <input id="loginToggle" type="checkbox" />
-              <span class="slider"></span>
-            </label>
-          </div>
-          <div class="toggle-row">
-            <div>
-              <span>macOS Menu Bar Icon</span>
-              <span class="toggle-sub" id="menubarSub">Show quick-switch controls in macOS menu bar</span>
-            </div>
-            <label class="switch">
-              <input id="menubarToggle" type="checkbox" />
-              <span class="slider"></span>
-            </label>
-          </div>
-        </div>
-      </div>
-
-      <div>
-        <div class="card">
-          <div class="card-header">
-            <h2 class="card-title">Lighting Mode &amp; Color Engine</h2>
-          </div>
-          <div class="mode-tabs" id="modeTabs">
-            <button type="button" class="mode-btn" data-mode="ambilight">Screen Sync</button>
-            <button type="button" class="mode-btn" data-mode="audio">Sound Sync</button>
-            <button type="button" class="mode-btn" data-mode="solid">Solid</button>
-            <button type="button" class="mode-btn" data-mode="breathing">Breathing</button>
-            <button type="button" class="mode-btn" data-mode="rainbow">Rainbow</button>
-            <button type="button" class="mode-btn" data-mode="off">Off</button>
-          </div>
-
-          <div id="ambilightPanel">
-            <div class="field">
-              <div class="field-row"><label for="monitorSelect">Target Display</label></div>
-              <select id="monitorSelect"></select>
-            </div>
-            <div class="two-col">
-              <div class="field">
-                <div class="field-row"><label for="fpsRange">Refresh Rate</label><span class="field-val" id="fpsVal">30 FPS</span></div>
-                <input id="fpsRange" type="range" min="5" max="60" step="1" />
-              </div>
-              <div class="field">
-                <div class="field-row"><label for="smoothRange">Smoothing</label><span class="field-val" id="smoothVal">50%</span></div>
-                <input id="smoothRange" type="range" min="5" max="100" step="5" />
-              </div>
-            </div>
-            <div class="two-col">
-              <div class="field">
-                <div class="field-row"><label for="edgeRange">Screen Edge Depth</label><span class="field-val" id="edgeVal">8%</span></div>
-                <input id="edgeRange" type="range" min="2" max="25" step="1" />
-              </div>
-              <div class="field">
-                <div class="field-row"><label for="gammaRange">Color Gamma</label><span class="field-val" id="gammaVal">2.2</span></div>
-                <input id="gammaRange" type="range" min="1.0" max="3.2" step="0.1" />
-              </div>
-            </div>
-            <div class="two-col">
-              <div class="field">
-                <div class="field-row"><label for="satRange">Saturation Boost</label><span class="field-val" id="satVal">125%</span></div>
-                <input id="satRange" type="range" min="50" max="200" step="5" />
-              </div>
-              <div class="field">
-                <div class="field-row"><label for="blackRange">Black Cutoff</label><span class="field-val" id="blackVal">8</span></div>
-                <input id="blackRange" type="range" min="0" max="40" step="1" />
-              </div>
-            </div>
-            <div class="toggle-row" style="margin-bottom:8px;">
-              <div>
-                <span>Auto Letterbox Crop</span>
-                <span class="toggle-sub">Skip top/bottom black bars in 21:9 movies</span>
-              </div>
-              <label class="switch">
-                <input id="letterboxToggle" type="checkbox" />
-                <span class="slider"></span>
-              </label>
-            </div>
-          </div>
-
-          <div id="audioPanel" class="hidden">
-            <div class="two-col">
-              <div class="field">
-                <div class="field-row"><label for="audioStyleSelect">Sound Sync Style</label></div>
-                <select id="audioStyleSelect">
-                  <option value="spectrum">Spectrum Perimeter</option>
-                  <option value="pulse">Beat Pulse</option>
-                  <option value="wave">Energy Wave</option>
-                </select>
-              </div>
-              <div class="field">
-                <div class="field-row"><label for="audioSensRange">Sensitivity</label><span class="field-val" id="audioSensVal">1.2×</span></div>
-                <input id="audioSensRange" type="range" min="0.3" max="3.0" step="0.1" />
-              </div>
-            </div>
-            <div class="field" style="background:var(--surface-2);padding:10px 12px;border-radius:10px;border:1px solid var(--border);">
-              <div class="field-row" style="margin-bottom:8px;">
-                <span style="font-size:12px;color:var(--muted)">System Audio Spectrum (ScreenCaptureKit)</span>
-                <span class="field-val" id="audioLevelText">0%</span>
-              </div>
-              <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;font-size:11px;color:var(--muted);">
-                <div>Bass <div class="meter-track" style="margin-top:4px;"><div class="meter-fill" id="bassBar" style="background:#f43f5e;"></div></div></div>
-                <div>Mid <div class="meter-track" style="margin-top:4px;"><div class="meter-fill" id="midBar" style="background:#10b981;"></div></div></div>
-                <div>High <div class="meter-track" style="margin-top:4px;"><div class="meter-fill" id="trebleBar" style="background:#38bdf8;"></div></div></div>
-              </div>
-            </div>
-          </div>
-
-          <div id="colorPanel" class="hidden">
-            <div class="field">
-              <div class="field-row"><label for="colorPicker">Color</label><span class="field-val" id="colorHex">#FF5A14</span></div>
-              <div class="color-row">
-                <input id="colorPicker" type="color" />
-                <div class="swatches" id="swatches"></div>
-              </div>
-            </div>
-          </div>
-
-          <div id="breathingPanel" class="hidden">
-            <div class="field">
-              <div class="field-row"><label for="breathRange">Breathing Cycle</label><span class="field-val" id="breathVal">3.0 s</span></div>
-              <input id="breathRange" type="range" min="0.8" max="10.0" step="0.2" />
-            </div>
-          </div>
-
-          <div id="rainbowPanel" class="hidden">
-            <div class="field">
-              <div class="field-row"><label for="rainbowRange">Rainbow Speed</label><span class="field-val" id="rainbowVal">0.35</span></div>
-              <input id="rainbowRange" type="range" min="0.05" max="2.0" step="0.05" />
-            </div>
-          </div>
-
-          <div class="field" style="margin-top: 10px;">
-            <div class="field-row"><label for="brightRange">Brightness</label><span class="field-val" id="brightVal">100%</span></div>
-            <input id="brightRange" type="range" min="0" max="100" step="2" />
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-header">
-            <h2 class="card-title">Hardware &amp; Strip Layout</h2>
-          </div>
-          <div class="field">
-            <div class="field-row"><label for="portSelect">Serial Port</label></div>
-            <select id="portSelect"></select>
-          </div>
-          <div class="two-col">
-            <div class="field">
-              <div class="field-row"><label for="edgeModeSelect">Edge Split Mode</label></div>
-              <select id="edgeModeSelect">
-                <option value="auto">Auto (By Aspect Ratio)</option>
-                <option value="custom">Custom Per-Edge</option>
-              </select>
-            </div>
-            <div class="field" id="autoLedsField">
-              <div class="field-row"><label for="ledsInput">LED Count</label><span class="field-val" id="ledsVal">50</span></div>
-              <input id="ledsInput" type="range" min="4" max="60" step="1" />
-            </div>
-          </div>
-          <div id="customEdgesPanel" class="field hidden">
-            <div class="field-row"><span>LEDs Per Edge (max 60 total, 0 = skip edge)</span></div>
-            <div class="four-col">
-              <div><label style="font-size:11px;color:var(--muted)">Left</label><input id="edgeLeft" type="number" min="0" max="60" /></div>
-              <div><label style="font-size:11px;color:var(--muted)">Top</label><input id="edgeTop" type="number" min="0" max="60" /></div>
-              <div><label style="font-size:11px;color:var(--muted)">Right</label><input id="edgeRight" type="number" min="0" max="60" /></div>
-              <div><label style="font-size:11px;color:var(--muted)">Bottom</label><input id="edgeBottom" type="number" min="0" max="60" /></div>
-            </div>
-          </div>
-          <div class="two-col">
-            <div class="field">
-              <div class="field-row"><label for="startSelect">Start Corner (Front View)</label></div>
-              <select id="startSelect">
-                <option value="bottom-left">Bottom-Left</option>
-                <option value="bottom-right">Bottom-Right</option>
-                <option value="top-left">Top-Left</option>
-                <option value="top-right">Top-Right</option>
-              </select>
-            </div>
-            <div class="field">
-              <div class="field-row"><label for="dirSelect">Direction (Front View)</label></div>
-              <select id="dirSelect">
-                <option value="cw">Clockwise (CW)</option>
-                <option value="ccw">Counter-Clockwise (CCW)</option>
-              </select>
-            </div>
-          </div>
-          <div class="field">
-            <div class="field-row"><label for="rotateRange">Corner Offset</label><span class="field-val" id="rotateVal">0</span></div>
-            <input id="rotateRange" type="range" min="-15" max="15" step="1" />
-          </div>
-          <div class="toggle-row">
-            <div>
-              <span>Mirror Left / Right Sampling</span>
-              <span class="toggle-sub">Flip horizontal edge mapping</span>
-            </div>
-            <label class="switch">
-              <input id="mirrorToggle" type="checkbox" />
-              <span class="slider"></span>
-            </label>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <footer>
-      <span>LumaEdge v1.1.0 · Developed by <strong>Md Shakib Hasan</strong> · <a href="mailto:shakib@mails.ccnu.edu.cn" class="ext-link">shakib@mails.ccnu.edu.cn</a></span>
-      <span><a href="https://www.aiedtech.org" target="_blank" rel="noopener noreferrer" class="ext-link">www.aiedtech.org</a></span>
-    </footer>
   </div>
 
+  <!-- About Sheet -->
   <div class="modal-backdrop" id="aboutModal">
     <div class="modal">
-      <div class="modal-top">
-        <div class="modal-brand">
-          <img src="/icon.png" alt="LumaEdge" />
-          <div>
-            <h2>LumaEdge v1.1.0</h2>
-            <span style="font-size:12px;color:var(--muted)">Precision Screen-Sync &amp; Ambient ARGB Control for macOS</span>
-          </div>
-        </div>
-        <button id="closeAboutBtn" type="button">Close</button>
-      </div>
+      <img class="modal-icon" src="/icon.png" alt="LumaEdge" />
+      <h2>LumaEdge v1.2.0</h2>
+      <div class="modal-sub">Precision Screen-Sync &amp; Ambient ARGB Control for macOS</div>
       <div class="dev-box">
         <strong>Developer: Md Shakib Hasan</strong><br />
         M.S. Candidate in Computer Technology, Faculty of Artificial Intelligence in Education,
-        Central China Normal University (CCNU), Wuhan · Lead Researcher at the AIEDTech Research Forum.<br />
-        Research spans Neuro-Symbolic AI in Education, Explainable AI (XAI), and AI-driven IoT / embedded systems.<br /><br />
+        Central China Normal University (CCNU), Wuhan · Lead Researcher at AIEDTech Research Forum.<br /><br />
         <strong>Website:</strong> <a href="https://www.aiedtech.org" target="_blank" rel="noopener noreferrer" class="ext-link">https://www.aiedtech.org</a><br />
-        <strong>Email:</strong> <a href="mailto:shakib@mails.ccnu.edu.cn" class="ext-link">shakib@mails.ccnu.edu.cn</a>
+        <strong>Email:</strong> <a href="mailto:shakib@mails.ccnu.edu.cn" class="ext-link">shakib@mails.ccnu.edu.cn</a><br /><br />
+        <span style="color:var(--text-tertiary);font-size:11.5px;">MIT License · Built for Artery AT32 USB CDC ARGB controllers (0x2E3C:0x5740)</span>
       </div>
-      <p style="font-size:12px;color:var(--muted);margin-top:14px;">
-        Licensed under MIT. Built for Artery AT32 USB CDC ARGB controllers (0x2E3C:0x5740) with protocol foundations from zanescope/ansnake.
-      </p>
+      <div class="modal-actions">
+        <button id="closeAboutBtn" class="btn primary" type="button">Done</button>
+      </div>
     </div>
   </div>
 
   <script>
     const PRESETS = [
-      [255, 60, 20], [255, 160, 20], [255, 255, 255], [40, 220, 120],
-      [0, 210, 255], [40, 100, 255], [165, 55, 255], [255, 20, 120],
+      [255, 69, 58],
+      [255, 159, 10],
+      [255, 214, 10],
+      [48, 209, 88],
+      [100, 210, 255],
+      [10, 132, 255],
+      [191, 90, 242],
+      [255, 255, 255],
     ];
 
+    const MODE_LABELS = {
+      ambilight: "Screen Sync",
+      audio: "Sound Sync",
+      solid: "Solid Color",
+      breathing: "Breathing",
+      rainbow: "Rainbow",
+      off: "Off",
+    };
+
+    const VIEW_TITLES = {
+      studio: "Lighting Studio",
+      layout: "Layout & USB Hardware",
+      system: "System & Audio",
+    };
+
     let state = null;
+    let currentView = "studio";
     let monitorsCache = [];
     let debounceTimer = null;
     let eventSource = null;
-    let fallbackTimer = null;
 
     const el = (id) => document.getElementById(id);
+
+    function setActiveView(view) {
+      currentView = VIEW_TITLES[view] ? view : "studio";
+      el("viewTitle").textContent = VIEW_TITLES[currentView];
+      document.querySelectorAll(".nav-item").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.view === currentView);
+      });
+
+      const isSystem = currentView === "system";
+      el("workspaceGrid").classList.toggle("hidden", isSystem);
+      el("systemView").classList.toggle("hidden", !isSystem);
+      el("studioView").classList.toggle("hidden", currentView !== "studio");
+      el("layoutView").classList.toggle("hidden", currentView !== "layout");
+    }
+
+    function updateRangeFill(input) {
+      if (!input) return;
+      const min = parseFloat(input.min || "0");
+      const max = parseFloat(input.max || "100");
+      const val = parseFloat(input.value || "0");
+      const pct = max > min ? Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100)) : 0;
+      input.style.setProperty("--pct", pct.toFixed(1) + "%");
+    }
 
     function rgbToHex(rgb) {
       return "#" + rgb.map((v) => Math.max(0, Math.min(255, v)).toString(16).padStart(2, "0")).join("");
@@ -637,7 +1751,7 @@
     }
 
     function computeLedPositions(counts, start, direction) {
-      const leftX = 12, rightX = 88, topY = 16, bottomY = 84;
+      const leftX = 11, rightX = 89, topY = 14, bottomY = 86;
       const pts = [];
       for (let i = 0; i < counts.right; i++) {
         const t = (i + 0.5) / counts.right;
@@ -689,6 +1803,8 @@
 
       const n = positions.length;
       const shift = (cfg.mode === "ambilight" && !status.calibrating && n > 0) ? ((cfg.rotate % n) + n) % n : 0;
+      let sumR = 0, sumG = 0, sumB = 0, activeN = 0;
+
       Array.from(layer.children).forEach((dot, idx) => {
         const pos = positions[idx];
         dot.style.left = pos.x + "%";
@@ -698,8 +1814,25 @@
         const css = `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
         dot.style.backgroundColor = css;
         const lum = rgb[0] + rgb[1] + rgb[2];
-        dot.style.boxShadow = lum > 15 ? `0 0 12px ${css}` : "none";
+        dot.style.boxShadow = lum > 15 ? `0 0 10px ${css}` : "none";
+        if (lum > 15) {
+          sumR += rgb[0];
+          sumG += rgb[1];
+          sumB += rgb[2];
+          activeN += 1;
+        }
       });
+
+      const halo = el("ambientHalo");
+      if (activeN > 0) {
+        const r = Math.round(sumR / activeN);
+        const g = Math.round(sumG / activeN);
+        const b = Math.round(sumB / activeN);
+        halo.style.background = `radial-gradient(circle, rgba(${r},${g},${b},0.65) 0%, rgba(${r},${g},${b},0.12) 65%, transparent 100%)`;
+        halo.style.opacity = "0.52";
+      } else {
+        halo.style.opacity = "0";
+      }
 
       const mon = monitorsCache.find((m) => m.index === cfg.monitor);
       el("monPreviewTitle").textContent = status.calibrating
@@ -711,7 +1844,7 @@
       const lb = status.letterbox || { top: 0, bottom: 0 };
       el("letterboxBadge").textContent = (lb.top > 0 || lb.bottom > 0)
         ? `Letterbox Crop: T ${lb.top}px · B ${lb.bottom}px`
-        : "SSE Live Stream";
+        : "Live SSE Stream";
     }
 
     function renderTelemetry(status) {
@@ -744,12 +1877,25 @@
       el("appCpuBadge").textContent = t.app_cpu_pct != null ? `CPU ${t.app_cpu_pct}%` : "CPU —";
       el("appBar").style.width = t.app_memory_mb != null ? `${Math.min(100, (t.app_memory_mb / 256) * 100)}%` : "0%";
 
-      el("fpsMetricVal").textContent = status.paused_sleep
+      const fpsLabel = status.paused_sleep
         ? "Sleep"
-        : (cfg.mode === "off" ? "Off" : (status.fps > 0 ? `${status.fps} FPS` : cfg.mode));
-      el("portBadge").textContent = status.active_port ? status.active_port.replace("/dev/cu.", "") : "No USB";
+        : (cfg.mode === "off" ? "Off" : (status.fps > 0 ? `${status.fps} FPS` : (MODE_LABELS[cfg.mode] || cfg.mode)));
+      el("fpsMetricVal").textContent = fpsLabel;
+      const shortPort = status.active_port ? status.active_port.replace("/dev/cu.", "") : "No USB";
+      el("portBadge").textContent = shortPort;
       el("ledCountSub").textContent = `${cfg.leds} active ARGB channels`;
       el("fpsBar").style.width = status.fps > 0 ? `${Math.min(100, (status.fps / 60) * 100)}%` : "0%";
+
+      el("sidebarPortMeta").textContent = status.active_port
+        ? `${shortPort} · ${cfg.leds} LEDs`
+        : `No USB · ${cfg.leds} LEDs`;
+    }
+
+    function syncRange(id, val, displayId, textVal) {
+      const node = el(id);
+      if (document.activeElement !== node) node.value = val;
+      updateRangeFill(node);
+      if (displayId) el(displayId).textContent = textVal;
     }
 
     function syncControls(status) {
@@ -768,8 +1914,7 @@
       el("rainbowPanel").classList.toggle("hidden", cfg.mode !== "rainbow");
 
       if (document.activeElement !== el("audioStyleSelect")) el("audioStyleSelect").value = cfg.audio_style || "spectrum";
-      if (document.activeElement !== el("audioSensRange")) el("audioSensRange").value = cfg.audio_sensitivity || 1.2;
-      el("audioSensVal").textContent = `${Number(cfg.audio_sensitivity || 1.2).toFixed(1)}×`;
+      syncRange("audioSensRange", cfg.audio_sensitivity || 1.2, "audioSensVal", `${Number(cfg.audio_sensitivity || 1.2).toFixed(1)}×`);
 
       const au = status.audio || { bass: 0, mid: 0, treble: 0, level: 0 };
       el("audioLevelText").textContent = `${Math.round((au.level || 0) * 100)}%`;
@@ -783,29 +1928,21 @@
 
       if (document.activeElement !== el("monitorSelect")) el("monitorSelect").value = String(cfg.monitor);
       if (document.activeElement !== el("portSelect")) el("portSelect").value = cfg.port;
-      if (document.activeElement !== el("fpsRange")) el("fpsRange").value = cfg.fps;
-      el("fpsVal").textContent = `${cfg.fps} FPS`;
-      if (document.activeElement !== el("smoothRange")) el("smoothRange").value = Math.round(cfg.smooth * 100);
-      el("smoothVal").textContent = `${Math.round(cfg.smooth * 100)}%`;
-      if (document.activeElement !== el("edgeRange")) el("edgeRange").value = Math.round(cfg.edge_thickness * 100);
-      el("edgeVal").textContent = `${Math.round(cfg.edge_thickness * 100)}%`;
-      if (document.activeElement !== el("gammaRange")) el("gammaRange").value = cfg.gamma;
-      el("gammaVal").textContent = Number(cfg.gamma).toFixed(1);
-      if (document.activeElement !== el("satRange")) el("satRange").value = Math.round(cfg.saturation * 100);
-      el("satVal").textContent = `${Math.round(cfg.saturation * 100)}%`;
-      if (document.activeElement !== el("blackRange")) el("blackRange").value = cfg.black_threshold;
-      el("blackVal").textContent = String(cfg.black_threshold);
-      if (document.activeElement !== el("brightRange")) el("brightRange").value = Math.round(cfg.brightness * 100);
-      el("brightVal").textContent = `${Math.round(cfg.brightness * 100)}%`;
+      syncRange("fpsRange", cfg.fps, "fpsVal", `${cfg.fps} FPS`);
+      syncRange("smoothRange", Math.round(cfg.smooth * 100), "smoothVal", `${Math.round(cfg.smooth * 100)}%`);
+      syncRange("edgeRange", Math.round(cfg.edge_thickness * 100), "edgeVal", `${Math.round(cfg.edge_thickness * 100)}%`);
+      syncRange("gammaRange", cfg.gamma, "gammaVal", Number(cfg.gamma).toFixed(1));
+      syncRange("satRange", Math.round(cfg.saturation * 100), "satVal", `${Math.round(cfg.saturation * 100)}%`);
+      syncRange("blackRange", cfg.black_threshold, "blackVal", String(cfg.black_threshold));
+      syncRange("brightRange", Math.round(cfg.brightness * 100), "brightVal", `${Math.round(cfg.brightness * 100)}%`);
+
       if (document.activeElement !== el("colorPicker")) el("colorPicker").value = rgbToHex(cfg.color);
       el("colorHex").textContent = rgbToHex(cfg.color).toUpperCase();
-      if (document.activeElement !== el("breathRange")) el("breathRange").value = cfg.breathing_period;
-      el("breathVal").textContent = `${cfg.breathing_period.toFixed(1)} s`;
-      if (document.activeElement !== el("rainbowRange")) el("rainbowRange").value = cfg.rainbow_speed;
-      el("rainbowVal").textContent = cfg.rainbow_speed.toFixed(2);
+      syncRange("breathRange", cfg.breathing_period, "breathVal", `${cfg.breathing_period.toFixed(1)} s`);
+      syncRange("rainbowRange", cfg.rainbow_speed, "rainbowVal", cfg.rainbow_speed.toFixed(2));
+
       if (document.activeElement !== el("edgeModeSelect")) el("edgeModeSelect").value = cfg.edge_mode;
-      if (document.activeElement !== el("ledsInput")) el("ledsInput").value = cfg.leds;
-      el("ledsVal").textContent = String(cfg.leds);
+      syncRange("ledsInput", cfg.leds, "ledsVal", String(cfg.leds));
 
       const ce = cfg.custom_edges || { left: 9, top: 16, right: 9, bottom: 16 };
       if (document.activeElement !== el("edgeLeft")) el("edgeLeft").value = ce.left;
@@ -813,8 +1950,7 @@
       if (document.activeElement !== el("edgeRight")) el("edgeRight").value = ce.right;
       if (document.activeElement !== el("edgeBottom")) el("edgeBottom").value = ce.bottom;
 
-      if (document.activeElement !== el("rotateRange")) el("rotateRange").value = cfg.rotate;
-      el("rotateVal").textContent = String(cfg.rotate);
+      syncRange("rotateRange", cfg.rotate, "rotateVal", String(cfg.rotate));
       if (document.activeElement !== el("startSelect")) el("startSelect").value = cfg.start;
       if (document.activeElement !== el("dirSelect")) el("dirSelect").value = cfg.direction;
 
@@ -826,8 +1962,8 @@
       el("menubarToggle").disabled = !mb.available;
       el("menubarToggle").checked = Boolean(mb.available && cfg.menubar_enabled);
       el("menubarSub").textContent = !mb.available
-        ? "Install optional 'rumps' package to enable menu bar icon"
-        : (mb.running ? "Active in macOS top menu bar" : "Hidden from macOS top menu bar");
+        ? "Menu bar helper unavailable"
+        : (mb.running ? "Active in macOS menu bar" : "Hidden from macOS menu bar");
     }
 
     function applyStatus(status) {
@@ -839,10 +1975,15 @@
       const dot = el("statusDot");
       const text = el("statusText");
       const banner = el("errorBanner");
+      const badge = el("toolbarModeBadge");
+      const modeName = MODE_LABELS[status.config.mode] || status.config.mode;
+
+      el("activeFpsSub").textContent = status.fps > 0 ? `${status.fps} FPS output` : modeName;
 
       if (status.error) {
         dot.className = "dot err";
         text.textContent = "Attention needed";
+        badge.textContent = "Attention needed";
         el("errorText").textContent = status.error;
         el("reqPermBannerBtn").classList.toggle("hidden", !status.permission_issue);
         el("openPermBannerBtn").classList.toggle("hidden", !status.permission_issue);
@@ -852,14 +1993,17 @@
         banner.classList.remove("visible");
         if (status.paused_sleep) {
           dot.className = "dot warn";
-          text.textContent = "Paused (Display Sleep / Locked)";
+          text.textContent = "Display Asleep";
+          badge.textContent = "Paused · Sleep";
         } else if (status.config.mode === "off") {
           dot.className = "dot warn";
-          text.textContent = `Off · ${status.active_port || "USB ready"}`;
+          text.textContent = "LEDs Off";
+          badge.textContent = "Off";
         } else {
           dot.className = "dot ok";
           const fpsPart = status.fps > 0 ? ` · ${status.fps} FPS` : "";
-          text.textContent = `${status.config.mode}${fpsPart}`;
+          text.textContent = modeName;
+          badge.textContent = `${modeName}${fpsPart}`;
         }
       }
     }
@@ -888,7 +2032,7 @@
       (data.ports || []).forEach((p) => {
         const opt = document.createElement("option");
         opt.value = p.device;
-        opt.textContent = p.is_controller ? `${p.device} (AT32 Controller)` : `${p.device} (${p.description})`;
+        opt.textContent = p.is_controller ? `${p.device} (AT32)` : `${p.device} (${p.description})`;
         portSel.appendChild(opt);
       });
 
@@ -915,7 +2059,7 @@
       });
       eventSource.onerror = () => {
         el("statusDot").className = "dot warn";
-        el("statusText").textContent = "Reconnecting stream…";
+        el("statusText").textContent = "Reconnecting…";
       };
     }
 
@@ -929,10 +2073,24 @@
       pushDebounced({ edge_mode: "custom", custom_edges: edges }, 180);
     }
 
+    function bindSlider(id, displayId, formatFn, buildPatch, delay = 90) {
+      const input = el(id);
+      input.addEventListener("input", (e) => {
+        updateRangeFill(e.target);
+        if (displayId) el(displayId).textContent = formatFn(e.target.value);
+        pushDebounced(buildPatch(e.target.value), delay);
+      });
+    }
+
     function wireEvents() {
+      document.querySelectorAll(".nav-item").forEach((btn) => {
+        btn.addEventListener("click", () => setActiveView(btn.dataset.view));
+      });
+
       document.querySelectorAll(".mode-btn").forEach((btn) => {
         btn.addEventListener("click", () => pushConfig({ mode: btn.dataset.mode }));
       });
+
       document.querySelectorAll(".preset-chip").forEach((chip) => {
         chip.addEventListener("click", () => {
           const p = chip.dataset.preset;
@@ -960,10 +2118,6 @@
         if (res.status) applyStatus(res.status);
       });
       el("audioStyleSelect").addEventListener("change", (e) => pushConfig({ audio_style: e.target.value }));
-      el("audioSensRange").addEventListener("input", (e) => {
-        el("audioSensVal").textContent = `${Number(e.target.value).toFixed(1)}×`;
-        pushDebounced({ audio_sensitivity: Number(e.target.value) });
-      });
 
       el("aboutBtn").addEventListener("click", () => el("aboutModal").classList.add("open"));
       el("closeAboutBtn").addEventListener("click", () => el("aboutModal").classList.remove("open"));
@@ -979,10 +2133,9 @@
 
       el("quitBtn").addEventListener("click", async () => {
         if (eventSource) eventSource.close();
-        clearInterval(fallbackTimer);
         try { await postJson("/api/quit", {}); } catch (_e) {}
         el("statusDot").className = "dot warn";
-        el("statusText").textContent = "App quit (LEDs off)";
+        el("statusText").textContent = "App quit";
       });
 
       el("monitorSelect").addEventListener("change", (e) => pushConfig({ monitor: Number(e.target.value) }));
@@ -1003,58 +2156,28 @@
         el(id).addEventListener("input", pushCustomEdges);
       });
 
-      el("fpsRange").addEventListener("input", (e) => {
-        el("fpsVal").textContent = `${e.target.value} FPS`;
-        pushDebounced({ fps: Number(e.target.value) });
-      });
-      el("smoothRange").addEventListener("input", (e) => {
-        el("smoothVal").textContent = `${e.target.value}%`;
-        pushDebounced({ smooth: Number(e.target.value) / 100 });
-      });
-      el("edgeRange").addEventListener("input", (e) => {
-        el("edgeVal").textContent = `${e.target.value}%`;
-        pushDebounced({ edge_thickness: Number(e.target.value) / 100 }, 180);
-      });
-      el("gammaRange").addEventListener("input", (e) => {
-        el("gammaVal").textContent = Number(e.target.value).toFixed(1);
-        pushDebounced({ gamma: Number(e.target.value) });
-      });
-      el("satRange").addEventListener("input", (e) => {
-        el("satVal").textContent = `${e.target.value}%`;
-        pushDebounced({ saturation: Number(e.target.value) / 100 });
-      });
-      el("blackRange").addEventListener("input", (e) => {
-        el("blackVal").textContent = e.target.value;
-        pushDebounced({ black_threshold: Number(e.target.value) });
-      });
-      el("brightRange").addEventListener("input", (e) => {
-        el("brightVal").textContent = `${e.target.value}%`;
-        pushDebounced({ brightness: Number(e.target.value) / 100 });
-      });
+      bindSlider("fpsRange", "fpsVal", (v) => `${v} FPS`, (v) => ({ fps: Number(v) }));
+      bindSlider("smoothRange", "smoothVal", (v) => `${v}%`, (v) => ({ smooth: Number(v) / 100 }));
+      bindSlider("edgeRange", "edgeVal", (v) => `${v}%`, (v) => ({ edge_thickness: Number(v) / 100 }), 180);
+      bindSlider("gammaRange", "gammaVal", (v) => Number(v).toFixed(1), (v) => ({ gamma: Number(v) }));
+      bindSlider("satRange", "satVal", (v) => `${v}%`, (v) => ({ saturation: Number(v) / 100 }));
+      bindSlider("blackRange", "blackVal", (v) => v, (v) => ({ black_threshold: Number(v) }));
+      bindSlider("brightRange", "brightVal", (v) => `${v}%`, (v) => ({ brightness: Number(v) / 100 }));
+      bindSlider("audioSensRange", "audioSensVal", (v) => `${Number(v).toFixed(1)}×`, (v) => ({ audio_sensitivity: Number(v) }));
+      bindSlider("breathRange", "breathVal", (v) => `${Number(v).toFixed(1)} s`, (v) => ({ breathing_period: Number(v) }));
+      bindSlider("rainbowRange", "rainbowVal", (v) => Number(v).toFixed(2), (v) => ({ rainbow_speed: Number(v) }));
+      bindSlider("ledsInput", "ledsVal", (v) => v, (v) => ({ leds: Number(v) }), 180);
+      bindSlider("rotateRange", "rotateVal", (v) => v, (v) => ({ rotate: Number(v) }));
+
       el("colorPicker").addEventListener("input", (e) => {
         el("colorHex").textContent = e.target.value.toUpperCase();
         pushDebounced({ color: hexToRgb(e.target.value) });
-      });
-      el("breathRange").addEventListener("input", (e) => {
-        el("breathVal").textContent = `${Number(e.target.value).toFixed(1)} s`;
-        pushDebounced({ breathing_period: Number(e.target.value) });
-      });
-      el("rainbowRange").addEventListener("input", (e) => {
-        el("rainbowVal").textContent = Number(e.target.value).toFixed(2);
-        pushDebounced({ rainbow_speed: Number(e.target.value) });
-      });
-      el("ledsInput").addEventListener("input", (e) => {
-        el("ledsVal").textContent = e.target.value;
-        pushDebounced({ leds: Number(e.target.value) }, 180);
-      });
-      el("rotateRange").addEventListener("input", (e) => {
-        el("rotateVal").textContent = e.target.value;
-        pushDebounced({ rotate: Number(e.target.value) });
       });
     }
 
     (async function init() {
       buildSwatches();
+      setActiveView("studio");
       wireEvents();
       await loadDevices();
       await pollOnce();
